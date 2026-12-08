@@ -1,29 +1,18 @@
 # FileFlow Agent
 
-A modular, scheduler-driven data transfer platform built with Python. FileFlow automates the movement of files between configurable storage backends with support for cron scheduling, processing pipelines, deduplication, backup and retention policies.
+A modular, scheduler-driven data transfer platform built with Python. FileFlow automates the movement of files between configurable storage backends with support for cron scheduling, processing pipelines, deduplication, backup, and retention policies.
 
 ## Features
 
-- **Multi-backend connectors** — Local filesystem, SFTP, **S3-compatible** (AWS S3, DigitalOcean Spaces, Cloudflare R2, Backblaze B2, MinIO), **HDFS** (via `hadoopcli` + auto `kinit -kt`, or WebHDFS REST), SCP
-- **Per-job, fully editable connections** — Each job carries its own connection block, so you can run multiple SFTPs, multiple S3 buckets across different providers, and multiple HDFS clusters side by side
+- **Multi-backend connectors** — Local filesystem, SFTP, FTP/FTPS, AWS S3, SCP, HDFS
+- **Advanced Job Configuration** — Define standalone connection properties (Host, Port, User, Password) independently per job, enabling multiple distinct SFTP/FTP transfers
 - **Cron scheduling** — APScheduler with per-job cron expressions
-- **Processing pipeline** — Compress (gzip / bzip2 / zip), decompress, prefix-rename, timestamp or chain a custom bash script
-- **Deduplication** — SQLite-backed tracking prevents duplicate transfers across runs
-- **Reliable backup & retention** — Configurable backup directories with automatic strict retention cleanup (NFS/CIFS-aware)
-- **Transfer verification** — Size match, checksum, or existence-only checks
-- **Web dashboard** — Responsive 'Soft UI' for realtime monitoring + form-based job editing (no YAML required); reload-on-save
+- **Processing pipeline** — Compress, decompress, and rename files in transit
+- **Deduplication** — SQLite-backed tracking to prevent duplicate transfers
+- **Reliable backup & retention** — Configurable backup directories with automatic strict retention cleanup
+- **Transfer verification** — Size match, checksum, and existence checks
+- **Neumorphic Dashboard** — Responsive, clean 'Soft UI' realtime monitoring and config management interface
 - **REST API** — Health checks, transfer stats, job listing, and log streaming
-- **OIDC-published wheels** — Distributed via PyPI Trusted Publishing (no long-lived tokens)
-
-## Connectors
-
-| Connector | Auth | Notes |
-|---|---|---|
-| `local` | n/a | Filesystem source/destination |
-| `sftp` | password or key (incl. ssh-agent / `~/.ssh/id_*`) | Per-job host/port/user; auto `mkdir -p` on remote |
-| `s3` | access_key+secret (per-job or env-var fallback) | Custom `endpoint_url` for any S3-compatible service; UI ships with provider presets for AWS, DigitalOcean Spaces (NYC3/SFO3/AMS3/FRA1/SGP1/BLR1/SYD1), Cloudflare R2, Backblaze B2, and MinIO; multipart upload via boto3 managed transfer |
-| `hdfs` | Kerberos via `kinit -kt <keytab> <principal>` (auto-refreshed per op), or ambient ticket cache, or unsecured `?user.name=` | **CLI transport** (default): drives `hadoopcli` over stdin (`copyFromLocal`, `copyToLocal`, `mkdir`, `ls`, `rm`); reads `core-site.xml`/`hdfs-site.xml` from the host. **WebHDFS transport** (opt-in): pure REST (`op=CREATE` + 307 → datanode), no Hadoop client needed |
-| `scp` | _stub_ | Reserved for future implementation |
 
 ## Architecture
 
@@ -57,103 +46,228 @@ A modular, scheduler-driven data transfer platform built with Python. FileFlow a
 ### Prerequisites
 
 - Python 3.10+
-- `pip`
+- pip
 
-### Installation & Workspace Setup
+### Installation & Startup
 
-FileFlow Agent is designed as a standalone global Pip library. When you install it, it gives your system a new command-line tool `fileflow`.
+The easiest way to get started is using the provided `run.sh` script, which automatically creates a virtual environment, installs all dependencies securely, and starts the server.
 
 ```bash
-# 1. Install via Pip (In a virtual environment or globally)
-pip install fileflow-agent
-
-# 2. Initialize a secure Workspace
-# This creates localized databases, configuration templates, and log directories.
-fileflow init ~/my_fileflow_workspace
-
-# 3. Start the Agent from the configured workspace
-fileflow start ~/my_fileflow_workspace --port 7345
+git clone git@github.com:emoncse/fileflow.git
+cd fileflow
+./run.sh
 ```
 
-Once running, open `http://localhost:7345` to access the Neumorphic monitoring dashboard.
+This starts the scheduler and the API server on port `8000`. Open `http://localhost:8000` for the Neumorphic monitoring dashboard.
 
 ### Configuration
 
-The `fileflow init` command will automatically scaffold a `.env` and `configs/jobs.yaml` in your chosen workspace directory.
+1. Copy and edit the environment file:
 
-1. **Environment Config (`~/my_fileflow_workspace/.env`)**
-   Set your UI authentication credentials and global AWS/SFTP master keys if needed.
+```bash
+cp .env.example .env
+```
 
-2. **Job Config (`~/my_fileflow_workspace/configs/jobs.yaml`)**
-   *(You can edit this file manually, or configure jobs entirely from the Web Dashboard without touching YAML!)*
-
-YAML job definitions look like this — **everything is also editable from the dashboard**, so you don't have to hand-write any of it:
+2. Define jobs in `configs/jobs.yaml`:
 
 ```yaml
 jobs:
-  # AWS S3 (default — endpoint omitted, region us-east-1)
-  - job_id: daily_backup_aws
+  - job_id: daily_backup
     enabled: true
     schedule: "0 */6 * * *"
+
     source:
       type: local
       path: /data/incoming
       file_pattern: "*.csv"
+
     destination:
       type: s3
       path: archive/csv
-      connection:
-        bucket: my-bucket
-        region: us-east-2
-        # access_key/secret_key omitted -> falls back to AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY env
+      bucket: my-bucket
+
     processing:
       enabled: true
-      steps: [compress, timestamp]
+      steps:
+        - compress
+
     backup:
       enabled: true
       location: backups/daily
       retention_days: 30
+
     verification:
       method: size_match
+```
 
-  # DigitalOcean Spaces (or any S3-compatible: just set endpoint_url)
-  - job_id: nightly_to_do_spaces
-    enabled: true
-    schedule: "0 2 * * *"
-    source: { type: local, path: /var/log/app, file_pattern: "*.log.gz" }
+#### FTP / FTPS source or destination
+
+Use `type: ftp` with a `connection` block on `source` and/or `destination`. Connections use passive mode and binary transfers. Omit `username` for anonymous login, and set `tls: true` for explicit FTPS (AUTH TLS, encrypted data channel).
+
+```yaml
+    source:
+      type: ftp
+      path: /outgoing
+      file_pattern: "*.csv"
+      connection:
+        host: ftp.example.com
+        port: 21
+        username: fileflow
+        password: "secret"
+        tls: true
+```
+
+#### SCP source or destination
+
+Use `type: scp` with the same `connection` block as SFTP (`host`, `port` 22, `username`, `password` or `key_file`; SSH agent and `~/.ssh` keys are tried automatically). The remote side needs `scp` and a POSIX shell (`ls`, `mkdir`).
+
+#### S3 source or destination
+
+Use `type: s3` with a `bucket`; `path` is the key prefix (folder), listed non-recursively. Credentials are optional per job — blank values fall back to `AWS_*` in `.env`, then the default AWS chain (env vars, `~/.aws`, IAM role). Set `endpoint_url` for S3-compatible storage such as MinIO.
+
+```yaml
     destination:
       type: s3
-      path: app-logs
+      bucket: my-bucket
+      path: archive/csv
       connection:
-        endpoint_url: "https://nyc2.digitaloceanspaces.com"
-        region: nyc3
-        bucket: my-space
-    verification: { method: size_match }
-
-  # Local -> HDFS via hadoopcli (auto kinit -kt; production-friendly)
-  - job_id: events_to_hdfs
-    enabled: true
-    schedule: "*/5 * * * *"
-    source: { type: local, path: /var/tmp, file_pattern: "*.gz" }
-    destination:
-      type: hdfs
-      path: /external/
-      connection:
-        transport: cli                              # default; reads core-site.xml from the host
-        principal: "example@EXAMPLE.COM"
-        keytab: "/home/example/example.kt"        # auto kinit -kt before each upload
-        krb5ccname: "FILE:/tmp/k5cc_example"
-        hadoop_cli: hadoopcli
-        overwrite: true                             # rm -skipTrash, then copyFromLocal
-    verification: { method: size_match }
+        region: us-east-1
+        access_key: AKIA...
+        secret_key: "..."
+        endpoint_url: http://minio:9000   # optional
 ```
+
+#### Source file after transfer
+
+`source.post_transfer_action` decides what happens to each source file once it has been uploaded **and verified** (an unverified upload never touches the original):
+
+| Value | Effect |
+|---|---|
+| `none` (default) | Leave the file where it is |
+| `move` | Move it into `move_to`, a folder on the source (created if missing; a same-name file there is replaced). For S3, `move_to` is a key prefix in the same bucket or `s3://other-bucket/prefix` |
+| `delete` | Delete it from the source |
+
+```yaml
+    source:
+      type: sftp
+      path: /outgoing
+      post_transfer_action: move
+      move_to: /outgoing/sent
+```
+
+If the move or delete fails, the transfer still counts as successful and the reason is recorded on the transfer. With a local source and backup enabled, `none` keeps the existing behaviour (the original is moved into the backup folder); with `move` or `delete`, the backup gets a copy and the action handles the original.
+
+#### Time filter (by file creation time)
+
+`source.time_filter` limits each run to files whose timestamp falls in a window. It is applied to the listing **before** anything is downloaded, and relative windows are recalculated on every (scheduled or manual) run. All bounds are inclusive.
+
+| `mode` | Picks files created… | Needs |
+|---|---|---|
+| `last` | between *now − value unit* and now | `value`, `unit` |
+| `before` | at or before *now − value unit* | `value`, `unit` |
+| `range` | between `start` and `end` | `start`, `end` |
+
+```yaml
+    source:
+      type: sftp
+      path: /outgoing
+      time_filter:
+        enabled: true
+        mode: last            # last | before | range
+        value: 30             # > 0, decimals allowed
+        unit: minutes         # minutes | hours | days
+        # start: "2026-11-05 10:00:00"   # range mode
+        # end: "2026-11-06 08:00:00"
+        timezone: Asia/Dhaka  # IANA name; range start/end without an offset are read in it
+        timestamp: created_or_modified   # created | created_or_modified | modified
+```
+
+Creation time isn't available everywhere, so `timestamp` picks what is compared: `created` (skip files without a creation time), `created_or_modified` (default — fall back to last-modified), or `modified`. Unix ctime (metadata change time) is never used.
+
+| Source | Creation time | Last-modified |
+|---|---|---|
+| Local | macOS/BSD (and Windows on Python 3.12+); **not on Linux** | yes |
+| SFTP | no (protocol v3 has none) | yes |
+| SCP | if the server's `stat` reports birth time (GNU or BSD `stat`) | yes |
+| FTP | only if the server sends the MLSD `create` fact (rare) | yes (MLSD `modify` / `MDTM`) |
+| S3 | yes — `LastModified` is when the object was written | yes |
+
+Each run logs the mode, the calculated window (in the configured timezone), which timestamp attribute was used, and how many files were scanned, matched and transferred.
+
+#### Scripts: before upload vs. on the destination
+
+There are two places a script can run:
+
+| Where | Config | When | `$1` |
+|---|---|---|---|
+| FileFlow server | `processing.steps: [bash_script:/path/on/fileflow.sh]` | before upload, on the downloaded copy | local temp file |
+| Destination server | `destination.post_upload_script: /path/on/destination.sh` | after each **verified** upload | uploaded file's path on the destination |
+
+`post_upload_script` works with `sftp` and `scp` destinations (run over the job's SSH connection) and `local`. It's run as `bash <script> <file>` with a 300-second limit. If it fails, the transfer still counts as successful (the file was delivered) and the exit code and error output are recorded on the transfer.
+
+```yaml
+    destination:
+      type: sftp
+      path: /home/appuser/
+      post_upload_script: /home/appuser/scripts/unzip_archive.sh
+      connection: { host: 10.0.0.5, port: 22, username: appuser, password: "..." }
+```
+
+#### Dates in paths (daily folders)
+
+`source.path`, `source.move_to` and `destination.path` accept strftime placeholders — `%Y` `%m` `%d` (and `%H`, `%j`, … ; `%%` for a literal `%`). They're filled in at the start of every run with the current date in the job's `path_timezone` (default `UTC`), so a scheduled job follows each day's folder. Placeholders can sit anywhere in a folder name.
+
+For S3, `recursive: true` also pulls files in subfolders of `path` (e.g. the numbered part folders of an RDS snapshot export); the subfolders are kept at the destination.
+
+```yaml
+  - job_id: signal_data_export
+    schedule: "0 7 * * *"
+    path_timezone: Asia/Dhaka          # which day %Y-%m-%d means
+    source:
+      type: s3
+      bucket: prod-signal-trc-export
+      path: "%Y-%m-%d/prod-signal-trc-export-%Y-%m-%d/signal_data/public.savings_account/"
+      recursive: true
+      file_pattern: "*.parquet"
+```
+
+Quote paths that start with `%` — YAML can't read an unquoted value beginning with `%` (the dashboard does this for you).
+
+#### Notifications (Slack and e-mail)
+
+After every run, a job can send one alert with its outcome through the alert services (Slack: `POST {message, type, channel}`, e-mail: `POST {message, type, subject, to}`). The message names the job, source and destination, the scanned / matched / transferred / skipped / failed counts, the duration, and which files failed and why.
+
+| Outcome (`type`) | When |
+|---|---|
+| `success` ✅ | files transferred, no problems |
+| `warning` ⚠️ | transferred, but an upload couldn't be verified or a destination script / source move-delete failed |
+| `error` ❌ | a file failed, or the run itself failed (connection, listing, …) |
+| `info` ℹ️ | nothing new to transfer |
+
+`notify_on` picks which outcomes alert (default `[success, warning, error]`; add `info` for every run).
+
+```yaml
+    notifications:
+      notify_on: [success, warning, error]
+      slack:
+        enabled: true
+        channel: important-alert
+      email:
+        enabled: true
+        to: [imran]
+        subject: "[SDE] {job_id}: {status}"   # optional; this is the default without [SDE]
+```
+
+Service URLs default to `ALERT_SLACK_URL` / `ALERT_EMAIL_URL` in `.env` (`http://localhost:5005/alert` and `http://localhost:5006/alert/email`); `url:` on `slack` or `email` overrides them for one job. If an alert can't be sent, it's logged and the job is unaffected.
+
+*(You can also configure jobs entirely from the Web Dashboard without touching YAML!)*
 
 The built-in Neumorphic web dashboard provides:
 
 | View | Description |
 |---|---|
 | **Overview** | Transfer stats (total, success, failed, duplicates) and recent transfer table |
-| **Configuration** | Form-based job editor — add, edit, delete jobs and reload the scheduler live |
+| **Configuration** | Form-based job editor — add, edit, duplicate (⧉, copy starts disabled as `<id>_copy`), delete jobs and reload the scheduler live. Job IDs must be unique |
 | **System Logs** | Real-time log viewer with auto-refresh |
 
 ## API Endpoints
@@ -190,7 +304,7 @@ class MySourceConnector(SourceConnector):
 
 Contributions are welcome. Please open an issue first to discuss what you'd like to change.
 
-1. Fork the repository (https://github.com/emoncse/fileflow)
+1. Fork the repository
 2. Create your feature branch (`git checkout -b feature/amazing-feature`)
 3. Commit your changes (`git commit -m 'Add amazing feature'`)
 4. Push to the branch (`git push origin feature/amazing-feature`)

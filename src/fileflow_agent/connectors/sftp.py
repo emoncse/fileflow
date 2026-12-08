@@ -1,4 +1,6 @@
 import os
+import shlex
+import socket
 from fileflow_agent.utils.pattern import match_pattern
 import stat
 from typing import List, Dict, Any, Optional, Tuple
@@ -12,7 +14,14 @@ logger = get_logger("fileflow_agent.connectors.sftp")
 
 
 def _create_sftp_connection(conn: Dict[str, Any]) -> Tuple[paramiko.SSHClient, paramiko.SFTPClient]:
-    """Creates a paramiko SSH+SFTP connection.
+    """Creates a paramiko SSH+SFTP connection (see create_ssh_client for auth)."""
+    ssh = create_ssh_client(conn, protocol='SFTP')
+    sftp = ssh.open_sftp()
+    return ssh, sftp
+
+
+def create_ssh_client(conn: Dict[str, Any], protocol: str = 'SSH') -> paramiko.SSHClient:
+    """Creates an authenticated paramiko SSH client.
 
     Auth order (same as normal SSH client behaviour):
       1. Explicit password  — if 'password' is set in connection config
@@ -29,7 +38,7 @@ def _create_sftp_connection(conn: Dict[str, Any]) -> Tuple[paramiko.SSHClient, p
     key_file = conn.get('key_file', None)
 
     auth_desc = 'password' if password else (f'key:{key_file}' if key_file else 'auto (agent/default keys)')
-    logger.info(f"Connecting to SFTP {username}@{host}:{port} — auth: {auth_desc}")
+    logger.info(f"Connecting to {protocol} {username}@{host}:{port} — auth: {auth_desc}")
 
     ssh = paramiko.SSHClient()
     ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
@@ -51,21 +60,38 @@ def _create_sftp_connection(conn: Dict[str, Any]) -> Tuple[paramiko.SSHClient, p
         ssh.connect(**connect_kwargs)
     except paramiko.AuthenticationException as e:
         logger.error(
-            f"SFTP authentication failed for {username}@{host}:{port} "
+            f"{protocol} authentication failed for {username}@{host}:{port} "
             f"(auth={auth_desc}). "
             f"Check password / SSH key. Detail: {e}"
         )
         raise
     except paramiko.SSHException as e:
-        logger.error(f"SFTP SSH error connecting to {host}:{port}: {e}")
+        logger.error(f"{protocol} SSH error connecting to {host}:{port}: {e}")
         raise
     except OSError as e:
-        logger.error(f"SFTP network error connecting to {host}:{port}: {e}")
+        logger.error(f"{protocol} network error connecting to {host}:{port}: {e}")
         raise
 
-    logger.info(f"SFTP connection established: {username}@{host}:{port}")
-    sftp = ssh.open_sftp()
-    return ssh, sftp
+    logger.info(f"{protocol} connection established: {username}@{host}:{port}")
+    return ssh
+
+
+def run_ssh_script(conn: Dict[str, Any], script_path: str, file_path: str, timeout: int,
+                   protocol: str = 'SSH') -> Tuple[int, str, str]:
+    """Run `bash script_path file_path` on the remote host; returns (exit_code, stdout, stderr)."""
+    ssh = create_ssh_client(conn, protocol=protocol)
+    try:
+        command = f"bash {shlex.quote(script_path)} {shlex.quote(file_path)}"
+        _, stdout, stderr = ssh.exec_command(command, timeout=timeout)
+        try:
+            out = stdout.read().decode('utf-8', errors='replace')
+            err = stderr.read().decode('utf-8', errors='replace')
+            code = stdout.channel.recv_exit_status()
+        except socket.timeout:
+            raise TimeoutError(f"Script '{script_path}' timed out after {timeout} seconds")
+        return code, out, err
+    finally:
+        ssh.close()
 
 
 class SFTPSourceConnector(SourceConnector):
@@ -88,6 +114,8 @@ class SFTPSourceConnector(SourceConnector):
                     'file_name': name,
                     'file_size': entry.st_size,
                     'path': f"{path.rstrip('/')}/{name}",
+                    'created': None,  # SFTP v3 (paramiko) carries no creation time
+                    'modified': entry.st_mtime,
                 })
             logger.info(f"Found {len(results)} file(s) on {host}:{path}")
             return results
@@ -113,6 +141,28 @@ class SFTPSourceConnector(SourceConnector):
         try:
             attr = sftp.stat(remote_path)
             return {'size': attr.st_size, 'mtime': attr.st_mtime}
+        finally:
+            sftp.close()
+            ssh.close()
+
+    def delete_file(self, remote_path: str) -> None:
+        ssh, sftp = _create_sftp_connection(self.config.get('connection', {}))
+        try:
+            sftp.remove(remote_path)
+        finally:
+            sftp.close()
+            ssh.close()
+
+    def move_file(self, remote_path: str, target_dir: str) -> str:
+        ssh, sftp = _create_sftp_connection(self.config.get('connection', {}))
+        try:
+            _ensure_remote_dir(sftp, target_dir)
+            new_path = f"{target_dir.rstrip('/')}/{os.path.basename(remote_path)}"
+            try:
+                sftp.posix_rename(remote_path, new_path)  # overwrites an existing target
+            except IOError:
+                sftp.rename(remote_path, new_path)  # server without posix-rename extension
+            return new_path
         finally:
             sftp.close()
             ssh.close()
@@ -145,6 +195,9 @@ class SFTPDestinationConnector(DestinationConnector):
         finally:
             sftp.close()
             ssh.close()
+
+    def run_script(self, script_path: str, file_path: str, timeout: int) -> Tuple[int, str, str]:
+        return run_ssh_script(self.config.get('connection', {}), script_path, file_path, timeout, protocol='SFTP')
 
     def verify_file(self, remote_path: str, expected_size: int, expected_checksum: Optional[str] = None) -> bool:
         """Verify the uploaded file exists (and optionally matches expected size).

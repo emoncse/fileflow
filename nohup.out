@@ -1,0 +1,187 @@
+2026-12-09 00:01:05,055 - fileflow_agent.main - INFO - Starting FileFlow Agent. Log Level: INFO
+2026-12-09 00:01:05,056 - fileflow_agent.tracking.database - INFO - Initializing SQLite database
+2026-12-09 00:01:05,059 - fileflow_agent.tracking.database - INFO - Database schema applied successfully
+2026-12-09 00:01:05,065 - fileflow_agent.scheduler - INFO - Loading jobs into scheduler
+2026-12-09 00:01:05,065 - fileflow_agent.scheduler - INFO - Scheduled job test_imran with cron '* * * * *'
+2026-12-09 00:01:05,065 - fileflow_agent.scheduler - INFO - Skipping disabled job local_to_bigdata
+2026-12-09 00:01:05,065 - fileflow_agent.scheduler - INFO - Skipping disabled job local_to_bigdata_webhdfs
+2026-12-09 00:01:05,065 - fileflow_agent.scheduler - INFO - Skipping disabled job local_to_do_spaces
+2026-12-09 00:01:05,065 - fileflow_agent.scheduler - INFO - Starting scheduler
+2026-12-09 00:01:05,066 - fileflow_agent.main - INFO - Starting API server on 0.0.0.0:8002
+INFO:     Started server process [78532]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:8002 (Press CTRL+C to quit)
+INFO:     127.0.0.1:52148 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52148 - "GET /static/style.css?v=20261125 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52149 - "GET /static/app.js?v=20261125 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52153 - "GET /static/app.js?v=20261125 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52149 - "GET /favicon.ico HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:52149 - "GET /stats/summary HTTP/1.1" 401 Unauthorized
+INFO:     127.0.0.1:52149 - "GET /stats/summary HTTP/1.1" 401 Unauthorized
+INFO:     127.0.0.1:52149 - "GET /stats/summary HTTP/1.1" 401 Unauthorized
+INFO:     127.0.0.1:52173 - "GET /transfers?page=1&page_size=20 HTTP/1.1" 401 Unauthorized
+INFO:     127.0.0.1:52173 - "POST /api/auth/login HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52173 - "GET /stats/summary HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52173 - "GET /jobs HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52173 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52173 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52173 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52173 - "GET /jobs HTTP/1.1" 200 OK
+2026-12-09 00:02:00,007 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:02:00,010 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:52252 - "GET /static/app.js?v=20261125 HTTP/1.1" 304 Not Modified
+2026-12-09 00:03:00,000 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:03:00,002 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:52374 - "GET /static/app.js?v=20261125 HTTP/1.1" 304 Not Modified
+2026-12-09 00:04:00,002 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:04:00,004 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+2026-12-09 00:05:00,006 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:05:00,009 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+2026-12-09 00:06:00,000 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:06:00,001 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+2026-12-09 00:07:00,007 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:07:00,011 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+2026-12-09 00:08:00,003 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:08:00,005 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:52727 - "GET /static/app.js?v=20261125 HTTP/1.1" 200 OK
+2026-12-09 00:09:00,010 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:09:00,013 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+2026-12-09 00:10:00,005 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:10:00,007 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+2026-12-09 00:11:00,008 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:11:00,011 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+2026-12-09 00:12:00,001 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:12:00,002 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+2026-12-09 00:13:00,003 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:13:00,006 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+2026-12-09 00:14:00,004 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:14:00,005 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:52818 - "GET /static/app.js?v=20261125 HTTP/1.1" 304 Not Modified
+2026-12-09 00:15:00,006 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:15:00,011 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+2026-12-09 00:16:00,013 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:16:00,016 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+2026-12-09 00:17:00,007 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:17:00,008 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+2026-12-09 00:18:00,002 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:18:00,005 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+2026-12-09 00:19:00,009 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:19:00,013 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+2026-12-09 00:20:00,011 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:20:00,016 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+2026-12-09 00:21:00,010 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:21:00,013 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+2026-12-09 00:22:00,002 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:22:00,006 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:52904 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52906 - "GET /static/app.js?v=20261125 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52904 - "GET /static/style.css?v=20261125 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52908 - "GET /static/app.js?v=20261125 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52906 - "GET /favicon.ico HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:52906 - "GET /stats/summary HTTP/1.1" 401 Unauthorized
+INFO:     127.0.0.1:52906 - "GET /stats/summary HTTP/1.1" 401 Unauthorized
+INFO:     127.0.0.1:52912 - "GET /transfers?page=1&page_size=20 HTTP/1.1" 401 Unauthorized
+INFO:     127.0.0.1:52913 - "GET /stats/summary HTTP/1.1" 401 Unauthorized
+INFO:     127.0.0.1:52913 - "POST /api/auth/login HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52913 - "GET /stats/summary HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52913 - "GET /stats/summary HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52913 - "GET /stats/summary HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52921 - "GET /transfers?page=1&page_size=20 HTTP/1.1" 200 OK
+2026-12-09 00:23:00,007 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:23:00,010 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:52921 - "GET /stats/summary HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52921 - "GET /stats/summary HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52921 - "GET /stats/summary HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52928 - "GET /transfers?page=1&page_size=20 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52932 - "GET /stats/summary HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52932 - "GET /jobs HTTP/1.1" 200 OK
+2026-12-09 00:24:00,002 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:24:00,006 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:52944 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52944 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52944 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52944 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52944 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52944 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52944 - "GET /logs/recent HTTP/1.1" 200 OK
+2026-12-09 00:25:00,004 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:25:00,006 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:52944 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52944 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52944 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52944 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52944 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52944 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52944 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52944 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52944 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52944 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52944 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52944 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52944 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52944 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52944 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52944 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52944 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52944 - "GET /logs/recent HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52944 - "GET /logs/recent HTTP/1.1" 200 OK
+2026-12-09 00:26:00,010 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:26:00,011 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:52971 - "GET /logs/recent HTTP/1.1" 200 OK
+2026-12-09 00:27:00,006 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:27:00,008 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:52989 - "GET /logs/recent HTTP/1.1" 200 OK
+2026-12-09 00:28:00,010 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:28:00,013 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:53014 - "GET /logs/recent HTTP/1.1" 200 OK
+2026-12-09 00:29:00,002 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:29:00,003 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:53042 - "GET /logs/recent HTTP/1.1" 200 OK
+2026-12-09 00:30:00,005 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:30:00,006 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:53066 - "GET /logs/recent HTTP/1.1" 200 OK
+2026-12-09 00:31:00,005 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:31:00,006 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:53082 - "GET /logs/recent HTTP/1.1" 200 OK
+2026-12-09 00:32:00,007 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:32:00,012 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:53090 - "GET /logs/recent HTTP/1.1" 200 OK
+2026-12-09 00:33:00,006 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:33:00,008 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:53101 - "GET /logs/recent HTTP/1.1" 200 OK
+2026-12-09 00:34:00,003 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:34:00,004 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:53121 - "GET /logs/recent HTTP/1.1" 200 OK
+2026-12-09 00:35:00,005 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:35:00,006 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:53134 - "GET /logs/recent HTTP/1.1" 200 OK
+2026-12-09 00:36:00,001 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:36:00,002 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:53143 - "GET /logs/recent HTTP/1.1" 200 OK
+2026-12-09 00:37:00,008 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:37:00,009 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:53156 - "GET /logs/recent HTTP/1.1" 200 OK
+2026-12-09 00:38:00,005 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:38:00,006 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:53171 - "GET /logs/recent HTTP/1.1" 200 OK
+2026-12-09 00:39:00,010 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:39:00,011 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:53185 - "GET /logs/recent HTTP/1.1" 200 OK
+2026-12-09 00:40:00,004 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:40:00,006 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:53196 - "GET /logs/recent HTTP/1.1" 200 OK
+2026-12-09 00:41:00,004 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:41:00,005 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:53209 - "GET /logs/recent HTTP/1.1" 200 OK
+2026-12-09 00:42:00,004 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:42:00,008 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:53215 - "GET /logs/recent HTTP/1.1" 200 OK
+2026-12-09 00:43:00,001 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:43:00,003 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:53237 - "GET /logs/recent HTTP/1.1" 200 OK
+2026-12-09 00:44:00,002 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:44:00,002 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)
+INFO:     127.0.0.1:53249 - "GET /logs/recent HTTP/1.1" 200 OK
+2026-12-09 00:45:00,002 - fileflow_agent.services.transfer_service - INFO - Starting execution for job: test_imran
+2026-12-09 00:45:00,003 - fileflow_agent.services.transfer_service - INFO - No files found for job: test_imran (scanned 0)

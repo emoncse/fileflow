@@ -1,4 +1,3 @@
-import os
 import yaml
 import json
 from pathlib import Path
@@ -13,18 +12,17 @@ class AppSettings(BaseSettings):
     
     aws_access_key: str = ""
     aws_secret_key: str = ""
-    # Empty defaults so the S3 connector falls through to boto3's native resolution
-    # chain (AWS_REGION / AWS_DEFAULT_REGION env, then ~/.aws/config) when neither
-    # the per-job connection nor the .env explicitly specifies a region.
-    aws_region: str = ""
+    aws_region: str = "us-east-1"
     
     hdfs_host: str = ""
     hdfs_port: int = 9000
     
+    # Alert services used by job notifications (a job's own url overrides these)
+    alert_slack_url: str = "http://localhost:5005/alert"
+    alert_email_url: str = "http://localhost:5006/alert/email"
+
     log_level: str = "INFO"
-    
-    # Internal variables pointing to workspace relatives
-    _workspace: str = ""
+    sqlite_db_path: str = "data/tracking.db"
     
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -32,24 +30,10 @@ class AppSettings(BaseSettings):
         extra="ignore"
     )
 
-    @property
-    def workspace(self) -> str:
-        return os.environ.get("FILEFLOW_WORKSPACE", os.getcwd())
-
-    @property
-    def sqlite_db_path(self) -> str:
-        return os.path.join(self.workspace, "data", "tracking.db")
-
 def load_settings() -> AppSettings:
-    ws = os.environ.get("FILEFLOW_WORKSPACE", os.getcwd())
-    env_path = os.path.join(ws, ".env")
-    return AppSettings(_env_file=env_path)
+    return AppSettings()
 
-def load_jobs_config(file_path: str | Path = None) -> JobConfigFile:
-    if file_path is None:
-        ws = os.environ.get("FILEFLOW_WORKSPACE", os.getcwd())
-        file_path = os.path.join(ws, "configs", "jobs.yaml")
-        
+def load_jobs_config(file_path: str | Path) -> JobConfigFile:
     path = Path(file_path)
     if not path.exists():
         raise FileNotFoundError(f"Jobs config file not found: {path}")
@@ -62,4 +46,5 @@ def load_jobs_config(file_path: str | Path = None) -> JobConfigFile:
         else:
             raise ValueError(f"Unsupported config file extension: {path.suffix}")
 
+    # Validate and parse
     return JobConfigFile.model_validate(data)

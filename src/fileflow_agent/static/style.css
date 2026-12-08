@@ -1036,3 +1036,8 @@ pre#logs-display {
     color: var(--text-secondary);
     font-size: 0.82rem;
 }
+
+.btn-icon.duplicate-job-btn {
+    color: var(--accent);
+    font-size: 1.05rem;
+}

@@ -6,10 +6,10 @@ cd "$(dirname "$0")"
 echo "Checking virtual environment..."
 if [ ! -d "venv" ]; then
     echo "Creating virtual environment..."
-    python3 -m venv venv
+    python3.11 -m venv venv
 fi
 
-PYTHON_BIN="venv/bin/python3"
+PYTHON_BIN="venv/bin/python3.11"
 if [ ! -f "$PYTHON_BIN" ]; then
     PYTHON_BIN="venv/bin/python"
 fi
@@ -24,9 +24,9 @@ echo "Installing dependencies..."
 "$PYTHON_BIN" -m pip install -e .
 
 echo "----------------------------------------"
-echo "Starting FileFlow Agent on port 7345..."
-echo "Dashboard: http://localhost:7345"
+echo "Starting FileFlow Agent on port 8002..."
+echo "Dashboard: http://localhost:8002"
 echo "----------------------------------------"
 
 # Run the application
-"$PYTHON_BIN" src/fileflow_agent/main.py --port 7345
+nohup "$PYTHON_BIN" src/fileflow_agent/main.py --config configs/jobs.yaml --port 8002 &

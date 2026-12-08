@@ -51,7 +51,7 @@ function lockCardsForViewer() {
         el.setAttribute('readonly', 'true');
         el.setAttribute('disabled', 'true');
     });
-    document.querySelectorAll('.job-card .toggle, .job-card .step-pill, .job-card .delete-job-btn, .job-card .btn').forEach(el => {
+    document.querySelectorAll('.job-card .toggle, .job-card .step-pill, .job-card .delete-job-btn, .job-card .duplicate-job-btn, .job-card .btn').forEach(el => {
         el.setAttribute('disabled', 'true');
         el.style.pointerEvents = 'none';
         el.style.opacity = '0.5';
@@ -341,40 +341,182 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let jobsData = []; // In-memory representation of jobs
 
-    const connectorTypes = ['local', 'sftp', 's3', 'scp', 'hdfs'];
-    const verificationMethods = ['size_match', 'file_exists', 'checksum_match'];
+    const connectorTypes = ['local', 'sftp', 'ftp', 's3', 'scp', 'hdfs'];
+    // Connector types that take host/port/username/password, with their default port.
+    const CONNECTION_DEFAULT_PORTS = { sftp: 22, ftp: 21, scp: 22 };
+    const isFtpsEnabled = (conn) => String(conn?.tls) === 'true';
+    // S3 connection keys (blank values fall back to AWS_* in .env, then the default AWS credential chain)
+    const POST_TRANSFER_ACTIONS = [
+        { value: 'none',   label: 'Keep source file' },
+        { value: 'move',   label: 'Move to folder' },
+        { value: 'delete', label: 'Delete source file' },
+    ];
+    const TIME_FILTER_MODES = [
+        { value: 'last',   label: 'Created within the last…' },
+        { value: 'before', label: 'Created before … ago' },
+        { value: 'range',  label: 'Created within a date/time range' },
+    ];
+    const TIME_UNITS = ['minutes', 'hours', 'days'];
+    const TIMESTAMP_SOURCES = [
+        { value: 'created_or_modified', label: 'Creation time, else last-modified' },
+        { value: 'created',             label: 'Creation time only (skip files without it)' },
+        { value: 'modified',            label: 'Last-modified time' },
+    ];
 
-    // S3 provider presets — quick-fill for endpoint/region/path-style.
-    // AWS S3 is the default (empty endpoint => boto3 uses AWS automatically).
-    // Each preset only sets the listed fields; user can still override anything by hand.
-    const S3_PROVIDERS = {
-        aws:        { label: 'AWS S3 (default)',                endpoint: '',                                                  region: 'us-east-1', pathStyle: false },
-        do_nyc3:    { label: 'DigitalOcean Spaces - NYC3',      endpoint: 'https://nyc3.digitaloceanspaces.com',                region: 'nyc3',      pathStyle: false },
-        do_sfo3:    { label: 'DigitalOcean Spaces - SFO3',      endpoint: 'https://sfo3.digitaloceanspaces.com',                region: 'sfo3',      pathStyle: false },
-        do_ams3:    { label: 'DigitalOcean Spaces - AMS3',      endpoint: 'https://ams3.digitaloceanspaces.com',                region: 'ams3',      pathStyle: false },
-        do_fra1:    { label: 'DigitalOcean Spaces - FRA1',      endpoint: 'https://fra1.digitaloceanspaces.com',                region: 'fra1',      pathStyle: false },
-        do_sgp1:    { label: 'DigitalOcean Spaces - SGP1',      endpoint: 'https://sgp1.digitaloceanspaces.com',                region: 'sgp1',      pathStyle: false },
-        do_blr1:    { label: 'DigitalOcean Spaces - BLR1',      endpoint: 'https://blr1.digitaloceanspaces.com',                region: 'blr1',      pathStyle: false },
-        do_syd1:    { label: 'DigitalOcean Spaces - SYD1',      endpoint: 'https://syd1.digitaloceanspaces.com',                region: 'syd1',      pathStyle: false },
-        r2:         { label: 'Cloudflare R2 (fill <account_id>)', endpoint: 'https://<account_id>.r2.cloudflarestorage.com',     region: 'auto',      pathStyle: false },
-        b2:         { label: 'Backblaze B2 (S3 API)',           endpoint: 'https://s3.us-west-002.backblazeb2.com',             region: 'us-west-002', pathStyle: false },
-        minio:      { label: 'MinIO / self-hosted',             endpoint: 'http://localhost:9000',                              region: 'us-east-1', pathStyle: true  },
-        custom:     { label: 'Custom (no preset)',              endpoint: null,                                                 region: null,        pathStyle: null  },
+    // ISO datetime from /jobs -> value for <input type="datetime-local">, shown as wall time in `tz`
+    const toDatetimeLocal = (value, tz) => {
+        if (!value) return '';
+        const s = String(value);
+        if (!/([zZ]|[+-]\d\d:?\d\d)$/.test(s)) return s.replace(' ', 'T').slice(0, 19); // naive: already wall time in tz
+        try {
+            return new Intl.DateTimeFormat('sv-SE', {
+                timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit',
+                hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+            }).format(new Date(s)).replace(' ', 'T');
+        } catch { return s.slice(0, 19); }
     };
 
-    /** Detect which preset (if any) matches the current connection values. Used to set
-     * the dropdown's selected value when re-rendering an existing job. */
-    function detectS3Provider(conn) {
-        if (!conn) return 'aws';
-        const ep = conn.endpoint_url || '';
-        for (const [key, p] of Object.entries(S3_PROVIDERS)) {
-            if (key === 'custom') continue;
-            if (p.endpoint === ep && (p.region == null || p.region === conn.region)) return key;
+    // Source "Time Filter" section
+    const renderTimeFilter = (tf) => {
+        const enabled = !!tf?.enabled;
+        const mode = tf?.mode || 'last';
+        const tz = tf?.timezone || 'UTC';
+        return `
+                    <div class="time-filter" style="margin-top: 16px;">
+                        <div class="field-row">
+                            <div class="field-group">
+                                <label title="Only pull files whose timestamp falls inside the window; evaluated fresh on every run">Time Filter</label>
+                                <div class="toggle-container">
+                                    <button class="toggle ${enabled ? 'active' : ''}" data-field="source.time_filter.enabled"></button>
+                                    <span style="font-size:0.8rem; color:var(--text-secondary);">${enabled ? 'Yes' : 'No'}</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="time-filter-fields" style="display: ${enabled ? '' : 'none'};">
+                            <div class="field-row" style="margin-top: 10px;">
+                                <div class="field-group">
+                                    <label>Filter Mode</label>
+                                    <select data-field="source.time_filter.mode">
+                                        ${TIME_FILTER_MODES.map(m => `<option value="${m.value}" ${mode === m.value ? 'selected' : ''}>${m.label}</option>`).join('')}
+                                    </select>
+                                </div>
+                                <div class="field-group tf-relative" style="display: ${mode === 'range' ? 'none' : ''};">
+                                    <label>Time Value</label>
+                                    <input type="number" min="0" step="any" data-field="source.time_filter.value" value="${tf?.value ?? ''}" placeholder="e.g. 30">
+                                </div>
+                                <div class="field-group tf-relative" style="display: ${mode === 'range' ? 'none' : ''};">
+                                    <label>Time Unit</label>
+                                    <select data-field="source.time_filter.unit">
+                                        ${TIME_UNITS.map(u => `<option value="${u}" ${(tf?.unit || 'minutes') === u ? 'selected' : ''}>${u[0].toUpperCase() + u.slice(1)}</option>`).join('')}
+                                    </select>
+                                </div>
+                                <div class="field-group tf-range" style="display: ${mode === 'range' ? '' : 'none'};">
+                                    <label>Start Date/Time</label>
+                                    <input type="datetime-local" step="1" data-field="source.time_filter.start" value="${toDatetimeLocal(tf?.start, tz)}">
+                                </div>
+                                <div class="field-group tf-range" style="display: ${mode === 'range' ? '' : 'none'};">
+                                    <label>End Date/Time</label>
+                                    <input type="datetime-local" step="1" data-field="source.time_filter.end" value="${toDatetimeLocal(tf?.end, tz)}">
+                                </div>
+                            </div>
+                            <div class="field-row" style="margin-top: 10px;">
+                                <div class="field-group">
+                                    <label title="Range start/end are read in this timezone; log lines show boundaries in it">Timezone</label>
+                                    <input type="text" list="timezone-options" data-field="source.time_filter.timezone" value="${tz}" placeholder="UTC">
+                                </div>
+                                <div class="field-group">
+                                    <label title="Many sources (SFTP, most FTP servers, Linux) only expose last-modified time">Compare Using</label>
+                                    <select data-field="source.time_filter.timestamp">
+                                        ${TIMESTAMP_SOURCES.map(t => `<option value="${t.value}" ${(tf?.timestamp || 'created_or_modified') === t.value ? 'selected' : ''}>${t.label}</option>`).join('')}
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+                    </div>`;
+    };
+
+    // Shared <datalist> of IANA timezones for the Timezone inputs
+    (() => {
+        if (document.getElementById('timezone-options')) return;
+        let zones;
+        try { zones = Intl.supportedValuesOf('timeZone'); } catch { zones = ['UTC', 'Asia/Dhaka', 'Europe/London', 'America/New_York']; }
+        const list = document.createElement('datalist');
+        list.id = 'timezone-options';
+        list.innerHTML = ['UTC', ...zones.filter(z => z !== 'UTC')].map(z => `<option value="${z}">`).join('');
+        document.body.appendChild(list);
+    })();
+
+    // Returns an error message for an enabled time filter, or null if valid
+    const validateTimeFilter = (tf) => {
+        if (!tf || !tf.enabled) return null;
+        try { new Intl.DateTimeFormat('en', { timeZone: tf.timezone }); } catch { return `"${tf.timezone}" is not a valid timezone (e.g. UTC, Asia/Dhaka)`; }
+        if (tf.mode === 'range') {
+            if (!tf.start || !tf.end) return 'set both Start and End Date/Time';
+            const norm = v => (v.length === 16 ? `${v}:00` : v);
+            if (norm(tf.start) > norm(tf.end)) return 'Start Date/Time must be earlier than End Date/Time';
+        } else if (!(tf.value > 0)) {
+            return 'Time Value must be a number greater than 0';
         }
-        return ep ? 'custom' : 'aws';
-    }
+        return null;
+    };
+
+    const S3_CONNECTION_FIELDS = ['region', 'access_key', 'secret_key', 'endpoint_url'];
+
+    // S3 settings row, shown when the side's type is s3. `side` is 'source' or 'destination'.
+    const renderS3Fields = (side, cfg) => `
+                    <div class="field-row s3-fields ${side}-s3-fields" style="margin-top: 10px; display: ${cfg?.type === 's3' ? 'grid' : 'none'};">
+                        <div class="field-group">
+                            <label>Bucket</label>
+                            <input type="text" data-field="${side}.bucket" value="${cfg?.bucket || ''}" placeholder="my-bucket">
+                        </div>
+                        <div class="field-group">
+                            <label>Region</label>
+                            <input type="text" data-field="${side}.connection.region" value="${cfg?.connection?.region || ''}" placeholder="from .env if blank">
+                        </div>
+                        <div class="field-group">
+                            <label>Access Key</label>
+                            <input type="text" data-field="${side}.connection.access_key" value="${cfg?.connection?.access_key || ''}" placeholder="from .env / IAM if blank">
+                        </div>
+                        <div class="field-group">
+                            <label>Secret Key</label>
+                            <input type="password" data-field="${side}.connection.secret_key" value="${cfg?.connection?.secret_key || ''}" placeholder="from .env / IAM if blank">
+                        </div>
+                        <div class="field-group">
+                            <label>Endpoint URL</label>
+                            <input type="text" data-field="${side}.connection.endpoint_url" value="${cfg?.connection?.endpoint_url || ''}" placeholder="optional, e.g. MinIO">
+                        </div>
+                        ${side === 'source' ? `
+                        <div class="field-group">
+                            <label title="Also pull files in folders below Path (e.g. RDS exports' numbered part folders); subfolders are kept at the destination">Include Subfolders</label>
+                            <div class="toggle-container">
+                                <button class="toggle ${cfg?.recursive ? 'active' : ''}" data-field="source.recursive"></button>
+                                <span style="font-size:0.8rem; color:var(--text-secondary);">${cfg?.recursive ? 'Yes' : 'No'}</span>
+                            </div>
+                        </div>` : ''}
+                    </div>`;
+
+    // Connection block as YAML lines (secrets quoted)
+    const connectionToYaml = (conn) => Object.entries(conn)
+        .map(([k, v]) => `        ${k}: ${/password|secret/.test(k) ? `"${v}"` : v}\n`)
+        .join('');
+    const verificationMethods = ['size_match', 'file_exists', 'checksum_match'];
+    // Run outcomes that can trigger an alert (also the alert 'type')
+    const ALERT_LEVELS = [
+        { value: 'success', label: '✅ Success' },
+        { value: 'warning', label: '⚠️ Warning' },
+        { value: 'error',   label: '❌ Error' },
+        { value: 'info',    label: 'ℹ️ Nothing new' },
+    ];
+    const DEFAULT_NOTIFY_ON = ['success', 'warning', 'error'];
 
     // Processing step definitions: value sent to backend, label shown in UI, tooltip description.
+    // Escape a value for use inside a double-quoted HTML attribute (e.g. JSON in data-*)
+    const escapeAttr = (v) => String(v)
+        .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+    // Destination types that can run a post-upload script (over SSH, or locally)
+    const SCRIPT_DESTINATIONS = ['sftp', 'scp', 'local'];
+
     const PROCESSING_STEPS = [
         { value: 'compress',     label: 'GZ Compress',   desc: 'Compress file with gzip (.gz)' },
         { value: 'decompress',   label: 'GZ Decompress', desc: 'Decompress a .gz gzip file' },
@@ -427,6 +569,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <span style="color: var(--text-secondary); font-size: 0.8rem;">⏱ ${job.schedule || ''}</span>
                 </div>
                 <div class="job-card-actions">
+                    <button class="btn-icon duplicate-job-btn" title="Duplicate Job">⧉</button>
                     <button class="btn-icon delete-job-btn" title="Delete Job">🗑</button>
                     <span class="chevron">▼</span>
                 </div>
@@ -443,6 +586,10 @@ document.addEventListener('DOMContentLoaded', () => {
                         <div class="field-group">
                             <label>Cron Schedule</label>
                             <input type="text" data-field="schedule" value="${job.schedule || ''}" placeholder="*/5 * * * *">
+                        </div>
+                        <div class="field-group">
+                            <label title="Which day %Y-%m-%d in paths means — e.g. Asia/Dhaka so the date flips at local midnight">Path Timezone</label>
+                            <input type="text" list="timezone-options" data-field="path_timezone" value="${escapeAttr(job.path_timezone || 'UTC')}" placeholder="UTC">
                         </div>
                         <div class="field-group">
                             <label>Enabled</label>
@@ -466,7 +613,8 @@ document.addEventListener('DOMContentLoaded', () => {
                         </div>
                         <div class="field-group">
                             <label>Path</label>
-                            <input type="text" data-field="source.path" value="${job.source?.path || ''}">
+                            <input type="text" data-field="source.path" value="${escapeAttr(job.source?.path || '')}" placeholder="%Y-%m-%d/export-%Y-%m-%d/">
+                            <small style="color:var(--text-secondary);font-size:0.72rem;margin-top:3px;display:block;">Dates: <code>%Y-%m-%d</code> = today in the job's Path Timezone</small>
                         </div>
                         <div class="field-group">
                             <label title="Glob: *.csv | Regex: re:^report_\\d+\\.csv$">File Pattern</label>
@@ -478,14 +626,21 @@ document.addEventListener('DOMContentLoaded', () => {
                             <input type="text" data-field="source.config_ref" value="${job.source?.config_ref || ''}" placeholder="optional">
                         </div>
                     </div>
-                    <div class="field-row sftp-fields source-sftp-fields" style="margin-top: 10px; display: ${job.source?.type === 'sftp' ? 'grid' : 'none'};">
+                    <div class="field-row conn-fields source-conn-fields" style="margin-top: 10px; display: ${CONNECTION_DEFAULT_PORTS[job.source?.type] ? 'grid' : 'none'};">
                         <div class="field-group">
-                            <label>SFTP Host</label>
-                            <input type="text" data-field="source.connection.host" value="${job.source?.connection?.host || ''}" placeholder="sftp.example.com">
+                            <label>Host</label>
+                            <input type="text" data-field="source.connection.host" value="${job.source?.connection?.host || ''}" placeholder="files.example.com">
                         </div>
                         <div class="field-group">
                             <label>Port</label>
-                            <input type="number" data-field="source.connection.port" value="${job.source?.connection?.port || 22}">
+                            <input type="number" data-field="source.connection.port" value="${job.source?.connection?.port || CONNECTION_DEFAULT_PORTS[job.source?.type] || 22}">
+                        </div>
+                        <div class="field-group ftp-only" style="display: ${job.source?.type === 'ftp' ? '' : 'none'};">
+                            <label>Encryption</label>
+                            <select data-field="source.connection.tls">
+                                <option value="false">None (plain FTP)</option>
+                                <option value="true" ${isFtpsEnabled(job.source?.connection) ? 'selected' : ''}>FTPS (explicit TLS)</option>
+                            </select>
                         </div>
                         <div class="field-group">
                             <label>Username</label>
@@ -496,146 +651,21 @@ document.addEventListener('DOMContentLoaded', () => {
                             <input type="password" data-field="source.connection.password" value="${job.source?.connection?.password || ''}">
                         </div>
                     </div>
-                    <div class="field-row s3-fields source-s3-fields" style="margin-top: 10px; display: ${job.source?.type === 's3' ? 'grid' : 'none'};">
-                        <div style="grid-column: 1 / -1; padding: 10px 12px; background: var(--bg-main); box-shadow: var(--shadow-inner-sm); border-radius: 8px; font-size: 0.78rem; color: var(--text-secondary);">
-                            <strong style="color: var(--text-primary); display:block; margin-bottom:6px;">Equivalent .s3cfg</strong>
-                            <code style="display:block; white-space:pre; overflow-x:auto; font-family:monospace; color:var(--text-primary);">[default]
-access_key   = &lt;access_key&gt;
-secret_key   = &lt;secret_key&gt;
-host_base    = nyc3.digitaloceanspaces.com
-host_bucket  = %(bucket)s.nyc3.digitaloceanspaces.com
-use_https    = True
-bucket_location = nyc3</code>
-                            <details style="margin-top:8px;">
-                                <summary style="cursor:pointer; color:var(--accent);">How each field maps to the form below</summary>
-                                <ul style="margin:8px 0 0 18px; padding:0; line-height:1.6;">
-                                    <li><strong>AWS S3 is the default</strong> &mdash; leave Endpoint URL blank to talk to AWS (boto3 picks the right host from Region)</li>
-                                    <li><strong>Multiple S3 setups</strong> &mdash; each job has its own connection, so you can have one job pushing to AWS, another to DO Spaces, another to MinIO, all running on the same scheduler. Click <em>+ Add Job</em> to create another.</li>
-                                    <li><code>access_key</code> &rarr; <strong>Access Key</strong></li>
-                                    <li><code>secret_key</code> &rarr; <strong>Secret Key</strong> &mdash; for production, leave blank here and set <code>AWS_SECRET_ACCESS_KEY</code> in <code>.env</code></li>
-                                    <li><code>host_base</code> + <code>use_https</code> &rarr; <strong>Endpoint URL</strong> as a single field, e.g. <code>https://nyc3.digitaloceanspaces.com</code> (omit for AWS S3)</li>
-                                    <li><code>bucket_location</code> &rarr; <strong>Region</strong> (e.g. <code>nyc3</code>, <code>us-east-1</code>)</li>
-                                    <li>Bucket name &rarr; <strong>Bucket</strong> field; the source <strong>Path</strong> above acts as the key prefix to list under</li>
-                                    <li>Self-signed cert (e.g. local MinIO) &rarr; turn <strong>Verify SSL = No</strong></li>
-                                </ul>
-                            </details>
-                        </div>
-                        <div class="field-group" style="grid-column: 1 / -1;">
-                            <label>Provider Preset <small style="color:var(--text-secondary);font-weight:400;">&mdash; quick-fills Endpoint URL + Region; you can still override</small></label>
-                            <select class="s3-provider-preset" data-target="source">
-                                ${Object.entries(S3_PROVIDERS).map(([k, p]) => `<option value="${k}" ${detectS3Provider(job.source?.connection) === k ? 'selected' : ''}>${p.label}</option>`).join('')}
+                    ${renderS3Fields('source', job.source)}
+                    <div class="field-row" style="margin-top: 10px;">
+                        <div class="field-group">
+                            <label title="Applied only after the file is uploaded and verified">After Transfer</label>
+                            <select data-field="source.post_transfer_action">
+                                ${POST_TRANSFER_ACTIONS.map(a => `<option value="${a.value}" ${(job.source?.post_transfer_action || 'none') === a.value ? 'selected' : ''}>${a.label}</option>`).join('')}
                             </select>
                         </div>
-                        <div class="field-group">
-                            <label>Endpoint URL <small style="color:var(--text-secondary);font-weight:400;">(blank &rarr; AWS S3)</small></label>
-                            <input type="text" data-field="source.connection.endpoint_url" value="${job.source?.connection?.endpoint_url || ''}" placeholder="leave blank for AWS S3">
-                        </div>
-                        <div class="field-group">
-                            <label>Region</label>
-                            <input type="text" data-field="source.connection.region" value="${job.source?.connection?.region || ''}" placeholder="blank = ~/.aws/config or AWS_REGION env">
-                        </div>
-                        <div class="field-group">
-                            <label>Bucket</label>
-                            <input type="text" data-field="source.connection.bucket" value="${job.source?.connection?.bucket || ''}" placeholder="my-bucket">
-                        </div>
-                        <div class="field-group">
-                            <label>Access Key</label>
-                            <input type="text" data-field="source.connection.access_key" value="${job.source?.connection?.access_key || ''}" placeholder="AWS_ACCESS_KEY_ID env if blank">
-                        </div>
-                        <div class="field-group">
-                            <label>Secret Key</label>
-                            <input type="password" data-field="source.connection.secret_key" value="${job.source?.connection?.secret_key || ''}" placeholder="AWS_SECRET_ACCESS_KEY env if blank">
-                        </div>
-                        <div class="field-group">
-                            <label>Verify SSL</label>
-                            <div class="toggle-container">
-                                <button class="toggle ${job.source?.connection?.verify_ssl !== false ? 'active' : ''}" data-field="source.connection.verify_ssl"></button>
-                                <span style="font-size:0.8rem; color:var(--text-secondary);">${job.source?.connection?.verify_ssl !== false ? 'Yes' : 'No'}</span>
-                            </div>
-                        </div>
-                        <div class="field-group">
-                            <label title="Use path-style URLs instead of virtual-host-style. Needed for MinIO and some older servers.">Path-Style</label>
-                            <div class="toggle-container">
-                                <button class="toggle ${job.source?.connection?.addressing_style === 'path' ? 'active' : ''}" data-field="source.connection.addressing_style"></button>
-                                <span style="font-size:0.8rem; color:var(--text-secondary);">${job.source?.connection?.addressing_style === 'path' ? 'Yes' : 'No'}</span>
-                            </div>
+                        <div class="field-group move-to-field" style="display: ${job.source?.post_transfer_action === 'move' ? '' : 'none'};">
+                            <label>Move To</label>
+                            <input type="text" data-field="source.move_to" value="${job.source?.move_to || ''}" placeholder="/outgoing/sent">
+                            <small style="color:var(--text-secondary);font-size:0.72rem;margin-top:3px;display:block;">Folder on the source; created if missing</small>
                         </div>
                     </div>
-                    <div class="field-row hdfs-fields source-hdfs-fields" style="margin-top: 10px; display: ${job.source?.type === 'hdfs' ? 'grid' : 'none'};">
-                        <div style="grid-column: 1 / -1; padding: 10px 12px; background: var(--bg-main); box-shadow: var(--shadow-inner-sm); border-radius: 8px; font-size: 0.78rem; color: var(--text-secondary);">
-                            <strong style="color: var(--text-primary); display:block; margin-bottom:6px;">HDFS transport: CLI (default) or WebHDFS</strong>
-                            <details style="margin-top:4px;" open>
-                                <summary style="cursor:pointer; color:var(--accent);">CLI mode (recommended) &mdash; uses <code>hadoopcli</code> + <code>kinit -kt</code></summary>
-                                <p style="margin:6px 0;">Equivalent shell session:</p>
-                                <code style="display:block; white-space:pre-wrap; word-break:break-all; font-family:monospace; color:var(--text-primary);">kinit -kt &lt;keytab&gt; &lt;principal&gt;
-hadoopcli
-&gt; copyToLocal &lt;hdfs-path&gt;/&lt;file&gt; &lt;local-path&gt;
-&gt; exit</code>
-                                <ul style="margin:6px 0 0 18px; padding:0; line-height:1.6;">
-                                    <li>Set <strong>Principal</strong> + <strong>Keytab</strong> &rarr; the connector runs <code>kinit -kt</code> automatically before each operation. Skip them to reuse the ambient ticket from a manual <code>kinit</code>.</li>
-                                    <li><strong>KRB5CCNAME</strong> &mdash; optional override for the ticket cache file (e.g. <code>FILE:/tmp/krb5cc_sentinel</code>).</li>
-                                    <li><strong>Hadoop CLI</strong> &mdash; binary name; default <code>hadoopcli</code>. Reads core-site.xml / hdfs-site.xml from the host, so no namenode URL needed.</li>
-                                </ul>
-                            </details>
-                            <details style="margin-top:8px;">
-                                <summary style="cursor:pointer; color:var(--accent);">WebHDFS mode &mdash; pure REST, no Hadoop client needed</summary>
-                                <p style="margin:6px 0;">Equivalent curl:</p>
-                                <code style="display:block; white-space:pre-wrap; word-break:break-all; font-family:monospace; color:var(--text-primary);">curl -L -k --negotiate -u : -X GET "&lt;namenode&gt;/webhdfs/v1&lt;path&gt;/&lt;file&gt;?op=OPEN" -o &lt;local-file&gt;</code>
-                                <ul style="margin:6px 0 0 18px; padding:0; line-height:1.6;">
-                                    <li><code>-k</code> &rarr; <strong>Verify SSL = No</strong>; <code>--negotiate -u :</code> &rarr; <strong>Kerberos = Yes</strong>; <code>-L</code> &rarr; handled automatically.</li>
-                                    <li>Requires <strong>Namenode URL</strong> (e.g. <code>https://nn.example.com:9871</code>) reachable from this host, including all datanode hostnames.</li>
-                                    <li>Non-Kerberos clusters: turn <strong>Kerberos = No</strong> and set <strong>User</strong> &mdash; appends <code>?user.name=&lt;user&gt;</code>.</li>
-                                </ul>
-                            </details>
-                        </div>
-                        <div class="field-group" style="grid-column: 1 / -1;">
-                            <label>Transport <small style="color:var(--text-secondary);font-weight:400;">&mdash; cli is the production-friendly default</small></label>
-                            <select class="hdfs-transport-select" data-target="source" data-field="source.connection.transport">
-                                <option value="cli"     ${(job.source?.connection?.transport || 'cli') === 'cli'     ? 'selected' : ''}>CLI (hadoopcli + kinit) &mdash; default</option>
-                                <option value="webhdfs" ${(job.source?.connection?.transport)         === 'webhdfs' ? 'selected' : ''}>WebHDFS (REST API)</option>
-                            </select>
-                        </div>
-                        <div class="field-group">
-                            <label>Principal <small style="color:var(--text-secondary);font-weight:400;">(for kinit -kt)</small></label>
-                            <input type="text" data-field="source.connection.principal" value="${job.source?.connection?.principal || ''}" placeholder="user@REALM.COM">
-                        </div>
-                        <div class="field-group">
-                            <label>Keytab path</label>
-                            <input type="text" data-field="source.connection.keytab" value="${job.source?.connection?.keytab || ''}" placeholder="/path/to/user.keytab">
-                        </div>
-                        <div class="field-group">
-                            <label>KRB5CCNAME <small style="color:var(--text-secondary);font-weight:400;">(optional)</small></label>
-                            <input type="text" data-field="source.connection.krb5ccname" value="${job.source?.connection?.krb5ccname || ''}" placeholder="FILE:/tmp/krb5cc_user">
-                        </div>
-                        <div class="field-group">
-                            <label>Hadoop CLI <small style="color:var(--text-secondary);font-weight:400;">(CLI mode)</small></label>
-                            <input type="text" data-field="source.connection.hadoop_cli" value="${job.source?.connection?.hadoop_cli || ''}" placeholder="hadoopcli">
-                        </div>
-                        <div class="field-row source-hdfs-webhdfs-fields" style="grid-column: 1 / -1; display: ${(job.source?.connection?.transport || 'cli') === 'webhdfs' ? 'grid' : 'none'}; gap: 12px;">
-                            <div class="field-group">
-                                <label>Namenode URL</label>
-                                <input type="text" data-field="source.connection.namenode" value="${job.source?.connection?.namenode || ''}" placeholder="https://nn.example.com:9871">
-                            </div>
-                            <div class="field-group">
-                                <label title="curl --negotiate -u :  uses the kinit ticket cache">Kerberos</label>
-                                <div class="toggle-container">
-                                    <button class="toggle ${job.source?.connection?.kerberos !== false ? 'active' : ''}" data-field="source.connection.kerberos"></button>
-                                    <span style="font-size:0.8rem; color:var(--text-secondary);">${job.source?.connection?.kerberos !== false ? 'Yes' : 'No'}</span>
-                                </div>
-                            </div>
-                            <div class="field-group">
-                                <label title="Off matches curl -k (skip TLS verify)">Verify SSL</label>
-                                <div class="toggle-container">
-                                    <button class="toggle ${job.source?.connection?.verify_ssl ? 'active' : ''}" data-field="source.connection.verify_ssl"></button>
-                                    <span style="font-size:0.8rem; color:var(--text-secondary);">${job.source?.connection?.verify_ssl ? 'Yes' : 'No'}</span>
-                                </div>
-                            </div>
-                            <div class="field-group">
-                                <label>User <small style="color:var(--text-secondary);font-weight:400;">(non-Kerberos)</small></label>
-                                <input type="text" data-field="source.connection.user" value="${job.source?.connection?.user || ''}" placeholder="optional">
-                            </div>
-                        </div>
-                    </div>
+                    ${renderTimeFilter(job.source?.time_filter)}
                 </div>
 
                 <!-- Destination -->
@@ -650,25 +680,29 @@ hadoopcli
                         </div>
                         <div class="field-group">
                             <label>Path</label>
-                            <input type="text" data-field="destination.path" value="${job.destination?.path || ''}">
-                        </div>
-                        <div class="field-group">
-                            <label>Bucket (S3)</label>
-                            <input type="text" data-field="destination.bucket" value="${job.destination?.bucket || ''}" placeholder="optional">
+                            <input type="text" data-field="destination.path" value="${escapeAttr(job.destination?.path || '')}">
+                            <small style="color:var(--text-secondary);font-size:0.72rem;margin-top:3px;display:block;">Dates: <code>%Y-%m-%d</code> = today in the job's Path Timezone</small>
                         </div>
                         <div class="field-group">
                             <label>Config Ref</label>
                             <input type="text" data-field="destination.config_ref" value="${job.destination?.config_ref || ''}" placeholder="optional">
                         </div>
                     </div>
-                    <div class="field-row sftp-fields dest-sftp-fields" style="margin-top: 10px; display: ${job.destination?.type === 'sftp' ? 'grid' : 'none'};">
+                    <div class="field-row conn-fields destination-conn-fields" style="margin-top: 10px; display: ${CONNECTION_DEFAULT_PORTS[job.destination?.type] ? 'grid' : 'none'};">
                         <div class="field-group">
-                            <label>SFTP Host</label>
-                            <input type="text" data-field="destination.connection.host" value="${job.destination?.connection?.host || ''}" placeholder="sftp.example.com">
+                            <label>Host</label>
+                            <input type="text" data-field="destination.connection.host" value="${job.destination?.connection?.host || ''}" placeholder="files.example.com">
                         </div>
                         <div class="field-group">
                             <label>Port</label>
-                            <input type="number" data-field="destination.connection.port" value="${job.destination?.connection?.port || 22}">
+                            <input type="number" data-field="destination.connection.port" value="${job.destination?.connection?.port || CONNECTION_DEFAULT_PORTS[job.destination?.type] || 22}">
+                        </div>
+                        <div class="field-group ftp-only" style="display: ${job.destination?.type === 'ftp' ? '' : 'none'};">
+                            <label>Encryption</label>
+                            <select data-field="destination.connection.tls">
+                                <option value="false">None (plain FTP)</option>
+                                <option value="true" ${isFtpsEnabled(job.destination?.connection) ? 'selected' : ''}>FTPS (explicit TLS)</option>
+                            </select>
                         </div>
                         <div class="field-group">
                             <label>Username</label>
@@ -679,154 +713,12 @@ hadoopcli
                             <input type="password" data-field="destination.connection.password" value="${job.destination?.connection?.password || ''}">
                         </div>
                     </div>
-                    <div class="field-row s3-fields dest-s3-fields" style="margin-top: 10px; display: ${job.destination?.type === 's3' ? 'grid' : 'none'};">
-                        <div style="grid-column: 1 / -1; padding: 10px 12px; background: var(--bg-main); box-shadow: var(--shadow-inner-sm); border-radius: 8px; font-size: 0.78rem; color: var(--text-secondary);">
-                            <strong style="color: var(--text-primary); display:block; margin-bottom:6px;">Equivalent .s3cfg</strong>
-                            <code style="display:block; white-space:pre; overflow-x:auto; font-family:monospace; color:var(--text-primary);">[default]
-access_key   = &lt;access_key&gt;
-secret_key   = &lt;secret_key&gt;
-host_base    = nyc3.digitaloceanspaces.com
-host_bucket  = %(bucket)s.nyc3.digitaloceanspaces.com
-use_https    = True
-bucket_location = nyc3</code>
-                            <details style="margin-top:8px;">
-                                <summary style="cursor:pointer; color:var(--accent);">How each field maps to the form below</summary>
-                                <ul style="margin:8px 0 0 18px; padding:0; line-height:1.6;">
-                                    <li><strong>AWS S3 is the default</strong> &mdash; leave Endpoint URL blank to talk to AWS (boto3 picks the right host from Region)</li>
-                                    <li><strong>Multiple S3 setups</strong> &mdash; each job has its own connection, so you can ship to AWS in one job and DO Spaces in another. Click <em>+ Add Job</em> to create another.</li>
-                                    <li><code>access_key</code> &rarr; <strong>Access Key</strong></li>
-                                    <li><code>secret_key</code> &rarr; <strong>Secret Key</strong> &mdash; for production, leave blank here and set <code>AWS_SECRET_ACCESS_KEY</code> in <code>.env</code></li>
-                                    <li><code>host_base</code> + <code>use_https</code> &rarr; <strong>Endpoint URL</strong> as a single field, e.g. <code>https://nyc3.digitaloceanspaces.com</code> (omit for AWS S3)</li>
-                                    <li><code>bucket_location</code> &rarr; <strong>Region</strong> (e.g. <code>nyc3</code>, <code>us-east-1</code>)</li>
-                                    <li>Bucket name &rarr; <strong>Bucket</strong> field below (or the legacy <strong>Bucket (S3)</strong> field at the top of Destination)</li>
-                                    <li>The destination <strong>Path</strong> at the top is the key prefix &mdash; final S3 key is <code>&lt;path&gt;/&lt;file&gt;</code></li>
-                                    <li>MinIO / older servers that need path-style URLs: turn <strong>Path-Style</strong> = Yes</li>
-                                </ul>
-                            </details>
-                        </div>
-                        <div class="field-group" style="grid-column: 1 / -1;">
-                            <label>Provider Preset <small style="color:var(--text-secondary);font-weight:400;">&mdash; quick-fills Endpoint URL + Region; you can still override</small></label>
-                            <select class="s3-provider-preset" data-target="destination">
-                                ${Object.entries(S3_PROVIDERS).map(([k, p]) => `<option value="${k}" ${detectS3Provider(job.destination?.connection) === k ? 'selected' : ''}>${p.label}</option>`).join('')}
-                            </select>
-                        </div>
+                    ${renderS3Fields('destination', job.destination)}
+                    <div class="field-row dest-script-field" style="margin-top: 10px; display: ${SCRIPT_DESTINATIONS.includes(job.destination?.type) ? 'grid' : 'none'};">
                         <div class="field-group">
-                            <label>Endpoint URL <small style="color:var(--text-secondary);font-weight:400;">(blank &rarr; AWS S3)</small></label>
-                            <input type="text" data-field="destination.connection.endpoint_url" value="${job.destination?.connection?.endpoint_url || ''}" placeholder="leave blank for AWS S3">
-                        </div>
-                        <div class="field-group">
-                            <label>Region</label>
-                            <input type="text" data-field="destination.connection.region" value="${job.destination?.connection?.region || ''}" placeholder="blank = ~/.aws/config or AWS_REGION env">
-                        </div>
-                        <div class="field-group">
-                            <label>Bucket</label>
-                            <input type="text" data-field="destination.connection.bucket" value="${job.destination?.connection?.bucket || ''}" placeholder="my-bucket">
-                        </div>
-                        <div class="field-group">
-                            <label>Access Key</label>
-                            <input type="text" data-field="destination.connection.access_key" value="${job.destination?.connection?.access_key || ''}" placeholder="AWS_ACCESS_KEY_ID env if blank">
-                        </div>
-                        <div class="field-group">
-                            <label>Secret Key</label>
-                            <input type="password" data-field="destination.connection.secret_key" value="${job.destination?.connection?.secret_key || ''}" placeholder="AWS_SECRET_ACCESS_KEY env if blank">
-                        </div>
-                        <div class="field-group">
-                            <label>Verify SSL</label>
-                            <div class="toggle-container">
-                                <button class="toggle ${job.destination?.connection?.verify_ssl !== false ? 'active' : ''}" data-field="destination.connection.verify_ssl"></button>
-                                <span style="font-size:0.8rem; color:var(--text-secondary);">${job.destination?.connection?.verify_ssl !== false ? 'Yes' : 'No'}</span>
-                            </div>
-                        </div>
-                        <div class="field-group">
-                            <label title="Use path-style URLs (s3.amazonaws.com/bucket/key) instead of virtual-host-style. Needed for MinIO and a few older servers.">Path-Style</label>
-                            <div class="toggle-container">
-                                <button class="toggle ${job.destination?.connection?.addressing_style === 'path' ? 'active' : ''}" data-field="destination.connection.addressing_style"></button>
-                                <span style="font-size:0.8rem; color:var(--text-secondary);">${job.destination?.connection?.addressing_style === 'path' ? 'Yes' : 'No'}</span>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="field-row hdfs-fields dest-hdfs-fields" style="margin-top: 10px; display: ${job.destination?.type === 'hdfs' ? 'grid' : 'none'};">
-                        <div style="grid-column: 1 / -1; padding: 10px 12px; background: var(--bg-main); box-shadow: var(--shadow-inner-sm); border-radius: 8px; font-size: 0.78rem; color: var(--text-secondary);">
-                            <strong style="color: var(--text-primary); display:block; margin-bottom:6px;">HDFS transport: CLI (default) or WebHDFS</strong>
-                            <details style="margin-top:4px;" open>
-                                <summary style="cursor:pointer; color:var(--accent);">CLI mode (recommended) &mdash; <code>hadoopcli copyFromLocal</code> + <code>kinit -kt</code></summary>
-                                <p style="margin:6px 0;">Equivalent shell session:</p>
-                                <code style="display:block; white-space:pre-wrap; word-break:break-all; font-family:monospace; color:var(--text-primary);">kinit -kt &lt;keytab&gt; &lt;principal&gt;
-hadoopcli
-&gt; copyFromLocal &lt;local-file&gt; &lt;hdfs-dir&gt;
-&gt; exit</code>
-                                <ul style="margin:6px 0 0 18px; padding:0; line-height:1.6;">
-                                    <li>Set <strong>Principal</strong> + <strong>Keytab</strong> &rarr; the connector runs <code>kinit -kt</code> automatically before each upload. Skip them to reuse the ambient ticket.</li>
-                                    <li><strong>KRB5CCNAME</strong> &mdash; optional ticket cache override (e.g. <code>FILE:/tmp/krb5cc_sentinel</code>).</li>
-                                    <li><strong>Hadoop CLI</strong> &mdash; binary; default <code>hadoopcli</code>. Reads core-site.xml / hdfs-site.xml from the host, so no namenode URL needed.</li>
-                                    <li><strong>Overwrite = Yes</strong> &rarr; the connector first runs <code>rm -skipTrash &lt;target&gt;</code> (ignoring "not found"), then <code>copyFromLocal</code>.</li>
-                                </ul>
-                                <p style="margin:8px 0 4px 0;"><strong>Worked example:</strong></p>
-                                <p style="margin:0;">Source = local <code>/var/tmp</code> + pattern <code>test-*.txt</code>; Destination Path = <code>/external/nextapp/eventlog</code>; Principal = <code>sentinel@EXAMPLE.COM</code>; Keytab = <code>/home/sentinel/sentinel.kt</code>; Hadoop CLI = <code>hadoopcli</code>.</p>
-                            </details>
-                            <details style="margin-top:8px;">
-                                <summary style="cursor:pointer; color:var(--accent);">WebHDFS mode &mdash; pure REST, no Hadoop client needed</summary>
-                                <p style="margin:6px 0;">Equivalent curl:</p>
-                                <code style="display:block; white-space:pre-wrap; word-break:break-all; font-family:monospace; color:var(--text-primary);">curl -L -k --negotiate -u : -X PUT -T &lt;local-file&gt; "&lt;namenode&gt;/webhdfs/v1&lt;path&gt;/&lt;file&gt;?op=CREATE&amp;overwrite=true"</code>
-                                <ul style="margin:6px 0 0 18px; padding:0; line-height:1.6;">
-                                    <li><code>-k</code> &rarr; <strong>Verify SSL = No</strong>; <code>--negotiate -u :</code> &rarr; <strong>Kerberos = Yes</strong>; <code>-L</code> handled automatically (two-step PUT: namenode &rarr; datanode).</li>
-                                    <li>Requires <strong>Namenode URL</strong> reachable from this host, AND every datanode hostname resolvable too &mdash; that's the main reason CLI is preferred.</li>
-                                </ul>
-                            </details>
-                        </div>
-                        <div class="field-group" style="grid-column: 1 / -1;">
-                            <label>Transport <small style="color:var(--text-secondary);font-weight:400;">&mdash; cli is the production-friendly default</small></label>
-                            <select class="hdfs-transport-select" data-target="destination" data-field="destination.connection.transport">
-                                <option value="cli"     ${(job.destination?.connection?.transport || 'cli') === 'cli'     ? 'selected' : ''}>CLI (hadoopcli + kinit) &mdash; default</option>
-                                <option value="webhdfs" ${(job.destination?.connection?.transport)         === 'webhdfs' ? 'selected' : ''}>WebHDFS (REST API)</option>
-                            </select>
-                        </div>
-                        <div class="field-group">
-                            <label>Principal <small style="color:var(--text-secondary);font-weight:400;">(for kinit -kt)</small></label>
-                            <input type="text" data-field="destination.connection.principal" value="${job.destination?.connection?.principal || ''}" placeholder="user@REALM.COM">
-                        </div>
-                        <div class="field-group">
-                            <label>Keytab path</label>
-                            <input type="text" data-field="destination.connection.keytab" value="${job.destination?.connection?.keytab || ''}" placeholder="/path/to/user.keytab">
-                        </div>
-                        <div class="field-group">
-                            <label>KRB5CCNAME <small style="color:var(--text-secondary);font-weight:400;">(optional)</small></label>
-                            <input type="text" data-field="destination.connection.krb5ccname" value="${job.destination?.connection?.krb5ccname || ''}" placeholder="FILE:/tmp/krb5cc_user">
-                        </div>
-                        <div class="field-group">
-                            <label>Hadoop CLI <small style="color:var(--text-secondary);font-weight:400;">(CLI mode)</small></label>
-                            <input type="text" data-field="destination.connection.hadoop_cli" value="${job.destination?.connection?.hadoop_cli || ''}" placeholder="hadoopcli">
-                        </div>
-                        <div class="field-group">
-                            <label title="CLI: rm -skipTrash before copyFromLocal. WebHDFS: op=CREATE&overwrite=true">Overwrite</label>
-                            <div class="toggle-container">
-                                <button class="toggle ${job.destination?.connection?.overwrite !== false ? 'active' : ''}" data-field="destination.connection.overwrite"></button>
-                                <span style="font-size:0.8rem; color:var(--text-secondary);">${job.destination?.connection?.overwrite !== false ? 'Yes' : 'No'}</span>
-                            </div>
-                        </div>
-                        <div class="field-row dest-hdfs-webhdfs-fields" style="grid-column: 1 / -1; display: ${(job.destination?.connection?.transport || 'cli') === 'webhdfs' ? 'grid' : 'none'}; gap: 12px;">
-                            <div class="field-group">
-                                <label>Namenode URL</label>
-                                <input type="text" data-field="destination.connection.namenode" value="${job.destination?.connection?.namenode || ''}" placeholder="https://nn.example.com:9871">
-                            </div>
-                            <div class="field-group">
-                                <label title="curl --negotiate -u :  uses the kinit ticket cache">Kerberos</label>
-                                <div class="toggle-container">
-                                    <button class="toggle ${job.destination?.connection?.kerberos !== false ? 'active' : ''}" data-field="destination.connection.kerberos"></button>
-                                    <span style="font-size:0.8rem; color:var(--text-secondary);">${job.destination?.connection?.kerberos !== false ? 'Yes' : 'No'}</span>
-                                </div>
-                            </div>
-                            <div class="field-group">
-                                <label title="Off matches curl -k (skip TLS verify)">Verify SSL</label>
-                                <div class="toggle-container">
-                                    <button class="toggle ${job.destination?.connection?.verify_ssl ? 'active' : ''}" data-field="destination.connection.verify_ssl"></button>
-                                    <span style="font-size:0.8rem; color:var(--text-secondary);">${job.destination?.connection?.verify_ssl ? 'Yes' : 'No'}</span>
-                                </div>
-                            </div>
-                            <div class="field-group">
-                                <label>User <small style="color:var(--text-secondary);font-weight:400;">(non-Kerberos)</small></label>
-                                <input type="text" data-field="destination.connection.user" value="${job.destination?.connection?.user || ''}" placeholder="optional">
-                            </div>
+                            <label title="Runs on the destination server after each verified upload: bash &lt;script&gt; &lt;uploaded file&gt;">Run Script After Upload</label>
+                            <input type="text" data-field="destination.post_upload_script" value="${escapeAttr(job.destination?.post_upload_script || '')}" placeholder="/home/user/scripts/unzip_archive.sh (optional)">
+                            <small style="color:var(--text-secondary);font-size:0.72rem;margin-top:3px;display:block;">Path on the destination server &bull; <code>$1</code> = uploaded file &bull; runs after verification</small>
                         </div>
                     </div>
                 </div>
@@ -848,9 +740,9 @@ hadoopcli
                         <label>Pipeline Steps <span style="font-size:0.72rem;color:var(--text-secondary);font-weight:400;">&mdash; click to toggle, order matters</span></label>
                         <div class="step-pill-selector"
                              data-field="processing.steps"
-                             data-selected="${JSON.stringify((job.processing?.steps || []).filter(s => !s.startsWith('bash_script:')))}"
+                             data-selected="${escapeAttr(JSON.stringify((job.processing?.steps || []).filter(s => !s.startsWith('bash_script:'))))}"
                              data-bash-active="${(job.processing?.steps || []).some(s => s.startsWith('bash_script:'))}"
-                             data-bash-path="${(job.processing?.steps || []).find(s => s.startsWith('bash_script:'))?.replace('bash_script:', '') || ''}">
+                             data-bash-path="${escapeAttr((job.processing?.steps || []).find(s => s.startsWith('bash_script:'))?.replace('bash_script:', '') || '')}">
                             ${PROCESSING_STEPS.map(s => `
                                 <button type="button" class="step-pill ${
                                     s.value === 'bash_script'
@@ -864,9 +756,9 @@ hadoopcli
 
                     <!-- Script path: only shown when Custom Script is active -->
                     <div class="bash-path-field field-group ${(job.processing?.steps || []).some(s => s.startsWith('bash_script:')) ? '' : 'hidden'}" style="margin-top:12px;">
-                        <label>Script Path <span style="font-size:0.72rem;color:var(--text-secondary);font-weight:400;">&mdash; absolute path &bull; <code>$1</code> = file &bull; print new path to stdout to chain</span></label>
+                        <label>Script Path <span style="font-size:0.72rem;color:var(--text-secondary);font-weight:400;">&mdash; absolute path <strong>on the FileFlow server</strong>, runs before upload &bull; <code>$1</code> = file &bull; print new path to stdout to chain &bull; for a script on the destination server use <em>Run Script After Upload</em> under Destination</span></label>
                         <input type="text" class="script-path-input"
-                            value="${(job.processing?.steps || []).find(s => s.startsWith('bash_script:'))?.replace('bash_script:', '') || ''}"
+                            value="${escapeAttr((job.processing?.steps || []).find(s => s.startsWith('bash_script:'))?.replace('bash_script:', '') || '')}"
                             placeholder="/path/to/my_script.sh">
                     </div>
                 </div>
@@ -905,63 +797,102 @@ hadoopcli
                         </div>
                     </div>
                 </div>
+                <!-- Notifications -->
+                <div class="field-section">
+                    <div class="field-section-title">Notifications <span style="font-size:0.72rem;color:var(--text-secondary);font-weight:400;text-transform:none;letter-spacing:0;">&mdash; one alert per run, with the counts and any failed files</span></div>
+                    <div class="field-row">
+                        <div class="field-group" style="grid-column: 1 / -1;">
+                            <label>Notify On</label>
+                            <div style="display:flex; flex-wrap:wrap; gap:16px; font-size:0.85rem;">
+                                ${ALERT_LEVELS.map(l => `<label style="display:flex;align-items:center;gap:6px;font-weight:400;cursor:pointer;">
+                                    <input type="checkbox" class="notify-on" value="${l.value}" ${(job.notifications?.notify_on || DEFAULT_NOTIFY_ON).includes(l.value) ? 'checked' : ''}> ${l.label}</label>`).join('')}
+                            </div>
+                        </div>
+                    </div>
+                    <div class="field-row">
+                        <div class="field-group">
+                            <label>Slack</label>
+                            <div class="toggle-container">
+                                <button class="toggle ${job.notifications?.slack?.enabled ? 'active' : ''}" data-field="notifications.slack.enabled"></button>
+                                <span style="font-size:0.8rem; color:var(--text-secondary);">${job.notifications?.slack?.enabled ? 'Yes' : 'No'}</span>
+                            </div>
+                        </div>
+                        <div class="field-group">
+                            <label>Slack Channel</label>
+                            <input type="text" data-field="notifications.slack.channel" value="${escapeAttr(job.notifications?.slack?.channel || '')}" placeholder="important-alert">
+                        </div>
+                        <div class="field-group">
+                            <label>Slack Alert URL <span style="font-size:0.72rem;color:var(--text-secondary);font-weight:400;">(blank = server default)</span></label>
+                            <input type="text" data-field="notifications.slack.url" value="${escapeAttr(job.notifications?.slack?.url || '')}" placeholder="http://localhost:5005/alert">
+                        </div>
+                    </div>
+                    <div class="field-row">
+                        <div class="field-group">
+                            <label>Email</label>
+                            <div class="toggle-container">
+                                <button class="toggle ${job.notifications?.email?.enabled ? 'active' : ''}" data-field="notifications.email.enabled"></button>
+                                <span style="font-size:0.8rem; color:var(--text-secondary);">${job.notifications?.email?.enabled ? 'Yes' : 'No'}</span>
+                            </div>
+                        </div>
+                        <div class="field-group">
+                            <label>Email To <span style="font-size:0.72rem;color:var(--text-secondary);font-weight:400;">(comma-separated)</span></label>
+                            <input type="text" data-field="notifications.email.to" value="${escapeAttr((job.notifications?.email?.to || []).join(', '))}" placeholder="imran, sde.team">
+                        </div>
+                        <div class="field-group">
+                            <label>Email Subject <span style="font-size:0.72rem;color:var(--text-secondary);font-weight:400;">({job_id}, {status})</span></label>
+                            <input type="text" data-field="notifications.email.subject" value="${escapeAttr(job.notifications?.email?.subject || '')}" placeholder="[FileFlow] {job_id}: {status}">
+                        </div>
+                        <div class="field-group">
+                            <label>Email Alert URL <span style="font-size:0.72rem;color:var(--text-secondary);font-weight:400;">(blank = server default)</span></label>
+                            <input type="text" data-field="notifications.email.url" value="${escapeAttr(job.notifications?.email?.url || '')}" placeholder="http://localhost:5006/alert/email">
+                        </div>
+                    </div>
+                </div>
             </div>
         `;
 
+        // Show "Move To" only for the move action
+        card.querySelector('select[data-field="source.post_transfer_action"]').addEventListener('change', (e) => {
+            card.querySelector('.move-to-field').style.display = e.target.value === 'move' ? '' : 'none';
+        });
+
         // Toggle expand/collapse
         card.querySelector('.job-card-header').addEventListener('click', (e) => {
-            if (e.target.closest('.delete-job-btn')) return;
+            if (e.target.closest('.delete-job-btn, .duplicate-job-btn')) return;
             card.classList.toggle('expanded');
         });
 
-        // Toggle SFTP / HDFS / S3 fields visibility based on Type
-        card.querySelector('select[data-field="source.type"]').addEventListener('change', (e) => {
-            card.querySelector('.source-sftp-fields').style.display = e.target.value === 'sftp' ? 'grid' : 'none';
-            card.querySelector('.source-hdfs-fields').style.display = e.target.value === 'hdfs' ? 'grid' : 'none';
-            card.querySelector('.source-s3-fields').style.display = e.target.value === 's3' ? 'grid' : 'none';
-        });
-        card.querySelector('select[data-field="destination.type"]').addEventListener('change', (e) => {
-            card.querySelector('.dest-sftp-fields').style.display = e.target.value === 'sftp' ? 'grid' : 'none';
-            card.querySelector('.dest-hdfs-fields').style.display = e.target.value === 'hdfs' ? 'grid' : 'none';
-            card.querySelector('.dest-s3-fields').style.display = e.target.value === 's3' ? 'grid' : 'none';
-        });
-
-        // HDFS transport selector: show/hide the WebHDFS-only fields when switching
-        // between cli and webhdfs.
-        card.querySelectorAll('.hdfs-transport-select').forEach(sel => {
-            sel.addEventListener('change', (e) => {
-                const target = e.target.dataset.target;  // 'source' or 'destination'
-                const sub = card.querySelector(`.${target === 'source' ? 'source' : 'dest'}-hdfs-webhdfs-fields`);
-                if (sub) sub.style.display = e.target.value === 'webhdfs' ? 'grid' : 'none';
-            });
-        });
-
-        // S3 provider preset: picking one auto-fills endpoint_url, region, and the
-        // Path-Style toggle. "Custom" leaves everything alone.
-        card.querySelectorAll('.s3-provider-preset').forEach(sel => {
-            sel.addEventListener('change', (e) => {
-                const target = e.target.dataset.target;  // 'source' or 'destination'
-                const preset = S3_PROVIDERS[e.target.value];
-                if (!preset || preset.endpoint == null) return;  // 'custom' — no-op
-
-                const epInput  = card.querySelector(`input[data-field="${target}.connection.endpoint_url"]`);
-                const regInput = card.querySelector(`input[data-field="${target}.connection.region"]`);
-                const psToggle = card.querySelector(`button.toggle[data-field="${target}.connection.addressing_style"]`);
-
-                if (epInput)  epInput.value  = preset.endpoint;
-                if (regInput) regInput.value = preset.region;
-                if (psToggle && preset.pathStyle != null) {
-                    psToggle.classList.toggle('active', preset.pathStyle);
-                    const lbl = psToggle.parentElement.querySelector('span');
-                    if (lbl) lbl.textContent = preset.pathStyle ? 'Yes' : 'No';
+        // Toggle connection fields (SFTP/FTP/SCP host row, S3 row) visibility based on Type
+        ['source', 'destination'].forEach(side => {
+            card.querySelector(`select[data-field="${side}.type"]`).addEventListener('change', (e) => {
+                const type = e.target.value;
+                card.querySelector(`.${side}-s3-fields`).style.display = type === 's3' ? 'grid' : 'none';
+                if (side === 'destination') {
+                    card.querySelector('.dest-script-field').style.display = SCRIPT_DESTINATIONS.includes(type) ? 'grid' : 'none';
+                }
+                const row = card.querySelector(`.${side}-conn-fields`);
+                row.style.display = CONNECTION_DEFAULT_PORTS[type] ? 'grid' : 'none';
+                row.querySelector('.ftp-only').style.display = type === 'ftp' ? '' : 'none';
+                // Swap the port to the new type's default unless the user set a custom one
+                const portInput = row.querySelector(`[data-field="${side}.connection.port"]`);
+                const defaults = Object.values(CONNECTION_DEFAULT_PORTS).map(String);
+                if (CONNECTION_DEFAULT_PORTS[type] && defaults.includes(portInput.value)) {
+                    portInput.value = CONNECTION_DEFAULT_PORTS[type];
                 }
             });
+        });
+
+        // Duplicate button: copies the card as currently edited (unsaved changes included)
+        card.querySelector('.duplicate-job-btn').addEventListener('click', (e) => {
+            e.stopPropagation();
+            duplicateJob(index);
         });
 
         // Delete button
         card.querySelector('.delete-job-btn').addEventListener('click', (e) => {
             e.stopPropagation();
             if (confirm(`Delete job "${job.job_id}"?`)) {
+                jobsData = collectJobsFromUI(); // keep unsaved edits in the other cards
                 jobsData.splice(index, 1);
                 renderJobCards();
             }
@@ -975,6 +906,17 @@ hadoopcli
                 const label = toggle.parentElement.querySelector('span');
                 label.textContent = toggle.classList.contains('active') ? 'Yes' : 'No';
             });
+        });
+
+        // Time filter: show fields when enabled (after the generic toggle handler above has flipped it),
+        // and relative vs range inputs by mode
+        card.querySelector('[data-field="source.time_filter.enabled"]').addEventListener('click', (e) => {
+            card.querySelector('.time-filter-fields').style.display = e.currentTarget.classList.contains('active') ? '' : 'none';
+        });
+        card.querySelector('select[data-field="source.time_filter.mode"]').addEventListener('change', (e) => {
+            const isRange = e.target.value === 'range';
+            card.querySelectorAll('.tf-relative').forEach(el => { el.style.display = isRange ? 'none' : ''; });
+            card.querySelectorAll('.tf-range').forEach(el => { el.style.display = isRange ? '' : 'none'; });
         });
 
         // Processing step pill selector
@@ -1019,6 +961,12 @@ hadoopcli
                     pillSelector.dataset.selected = JSON.stringify(sel);
                 }
                 syncPillState();
+                // Steps only run when Processing is enabled — switch it on when a step is picked
+                const enabledToggle = card.querySelector('[data-field="processing.enabled"]');
+                if (pill.classList.contains('active') && !enabledToggle.classList.contains('active')) {
+                    enabledToggle.classList.add('active');
+                    enabledToggle.parentElement.querySelector('span').textContent = 'Yes';
+                }
             });
         });
 
@@ -1045,6 +993,57 @@ hadoopcli
                 return el.value.trim();
             };
 
+            // Connection block for types that need one (SFTP/FTP/SCP/S3), else null
+            const getConnection = (side) => {
+                const type = getValue(`${side}.type`);
+                if (type === 's3') {
+                    return Object.fromEntries(S3_CONNECTION_FIELDS.map(k => [k, getValue(`${side}.connection.${k}`)]));
+                }
+                if (!CONNECTION_DEFAULT_PORTS[type]) return null;
+                return {
+                    host: getValue(`${side}.connection.host`),
+                    port: parseInt(getValue(`${side}.connection.port`)) || CONNECTION_DEFAULT_PORTS[type],
+                    username: getValue(`${side}.connection.username`),
+                    password: getValue(`${side}.connection.password`),
+                    tls: type === 'ftp' && getValue(`${side}.connection.tls`) === 'true'
+                };
+            };
+
+            // Time filter block; kept while disabled if it has settings, so toggling off doesn't lose them
+            const getTimeFilter = () => {
+                const f = (k) => getValue(`source.time_filter.${k}`);
+                const mode = f('mode') || 'last';
+                const tf = {
+                    enabled: f('enabled') === true,
+                    mode,
+                    value: mode !== 'range' && f('value') !== '' ? Number(f('value')) : null,
+                    unit: mode !== 'range' ? f('unit') : null,
+                    start: mode === 'range' ? (f('start') || null) : null,
+                    end: mode === 'range' ? (f('end') || null) : null,
+                    timezone: f('timezone') || 'UTC',
+                    timestamp: f('timestamp') || 'created_or_modified',
+                };
+                if (!tf.enabled && tf.value === null && !tf.start && !tf.end) return null;
+                return tf;
+            };
+
+            // Notifications block; kept while switched off if anything is filled in
+            const getNotifications = () => {
+                const n = (k) => getValue(`notifications.${k}`);
+                const notifyOn = [...card.querySelectorAll('.notify-on:checked')].map(c => c.value);
+                const slack = { enabled: n('slack.enabled') === true, channel: n('slack.channel') || null, url: n('slack.url') || null };
+                const email = {
+                    enabled: n('email.enabled') === true,
+                    to: n('email.to').split(',').map(t => t.trim()).filter(Boolean),
+                    subject: n('email.subject') || null,
+                    url: n('email.url') || null,
+                };
+                const slackUsed = slack.enabled || slack.channel || slack.url;
+                const emailUsed = email.enabled || email.to.length || email.subject || email.url;
+                if (!slackUsed && !emailUsed) return null;
+                return { notify_on: notifyOn, slack: slackUsed ? slack : null, email: emailUsed ? email : null };
+            };
+
             // Steps: regular pills from data-selected + bash_script:path if active
             const pillSel    = card.querySelector('[data-field="processing.steps"]');
             const regularSteps = pillSel ? JSON.parse(pillSel.dataset.selected || '[]') : [];
@@ -1055,78 +1054,31 @@ hadoopcli
                 : [...regularSteps];
             const retDays = getValue('backup.retention_days');
 
-            const sourceType = getValue('source.type');
-            const destType   = getValue('destination.type');
-            // S3 uses a string-or-omit for addressing_style; the toggle returns a boolean,
-            // so convert: true -> 'path', false -> undefined (cleanup drops it).
-            const s3Addr = (v) => v === true ? 'path' : null;
-            const sourceConn = sourceType === 'sftp' ? {
-                    host: getValue('source.connection.host'),
-                    port: parseInt(getValue('source.connection.port')) || 22,
-                    username: getValue('source.connection.username'),
-                    password: getValue('source.connection.password')
-                } : sourceType === 'hdfs' ? {
-                    transport: getValue('source.connection.transport') || 'cli',
-                    principal: getValue('source.connection.principal'),
-                    keytab: getValue('source.connection.keytab'),
-                    krb5ccname: getValue('source.connection.krb5ccname'),
-                    hadoop_cli: getValue('source.connection.hadoop_cli'),
-                    namenode: getValue('source.connection.namenode'),
-                    kerberos: getValue('source.connection.kerberos'),
-                    verify_ssl: getValue('source.connection.verify_ssl'),
-                    user: getValue('source.connection.user'),
-                } : sourceType === 's3' ? {
-                    endpoint_url: getValue('source.connection.endpoint_url'),
-                    region: getValue('source.connection.region'),
-                    bucket: getValue('source.connection.bucket'),
-                    access_key: getValue('source.connection.access_key'),
-                    secret_key: getValue('source.connection.secret_key'),
-                    verify_ssl: getValue('source.connection.verify_ssl'),
-                    addressing_style: s3Addr(getValue('source.connection.addressing_style')),
-                } : null;
-            const destConn = destType === 'sftp' ? {
-                    host: getValue('destination.connection.host'),
-                    port: parseInt(getValue('destination.connection.port')) || 22,
-                    username: getValue('destination.connection.username'),
-                    password: getValue('destination.connection.password')
-                } : destType === 'hdfs' ? {
-                    transport: getValue('destination.connection.transport') || 'cli',
-                    principal: getValue('destination.connection.principal'),
-                    keytab: getValue('destination.connection.keytab'),
-                    krb5ccname: getValue('destination.connection.krb5ccname'),
-                    hadoop_cli: getValue('destination.connection.hadoop_cli'),
-                    namenode: getValue('destination.connection.namenode'),
-                    kerberos: getValue('destination.connection.kerberos'),
-                    verify_ssl: getValue('destination.connection.verify_ssl'),
-                    overwrite: getValue('destination.connection.overwrite'),
-                    user: getValue('destination.connection.user'),
-                } : destType === 's3' ? {
-                    endpoint_url: getValue('destination.connection.endpoint_url'),
-                    region: getValue('destination.connection.region'),
-                    bucket: getValue('destination.connection.bucket'),
-                    access_key: getValue('destination.connection.access_key'),
-                    secret_key: getValue('destination.connection.secret_key'),
-                    verify_ssl: getValue('destination.connection.verify_ssl'),
-                    addressing_style: s3Addr(getValue('destination.connection.addressing_style')),
-                } : null;
-
             const job = {
                 job_id: getValue('job_id'),
                 enabled: getValue('enabled'),
                 schedule: getValue('schedule'),
+                path_timezone: getValue('path_timezone') || 'UTC',
                 source: {
-                    type: sourceType,
+                    type: getValue('source.type'),
                     path: getValue('source.path'),
                     file_pattern: getValue('source.file_pattern') || null,
+                    bucket: getValue('source.type') === 's3' ? (getValue('source.bucket') || null) : null,
+                    recursive: getValue('source.type') === 's3' && getValue('source.recursive') === true ? true : null,
                     config_ref: getValue('source.config_ref') || null,
-                    connection: sourceConn,
+                    connection: getConnection('source'),
+                    post_transfer_action: getValue('source.post_transfer_action') || 'none',
+                    move_to: getValue('source.post_transfer_action') === 'move' ? (getValue('source.move_to') || null) : null,
+                    time_filter: getTimeFilter()
                 },
                 destination: {
-                    type: destType,
+                    type: getValue('destination.type'),
                     path: getValue('destination.path'),
-                    bucket: getValue('destination.bucket') || null,
+                    bucket: getValue('destination.type') === 's3' ? (getValue('destination.bucket') || null) : null,
                     config_ref: getValue('destination.config_ref') || null,
-                    connection: destConn,
+                    connection: getConnection('destination'),
+                    post_upload_script: SCRIPT_DESTINATIONS.includes(getValue('destination.type'))
+                        ? (getValue('destination.post_upload_script') || null) : null
                 },
                 processing: {
                     enabled: getValue('processing.enabled'),
@@ -1140,19 +1092,19 @@ hadoopcli
                 verification: {
                     method: getValue('verification.method'),
                 },
+                notifications: getNotifications(),
             };
+            if (!job.notifications) delete job.notifications;
 
             // Clean nulls
             Object.keys(job.source).forEach(k => { if (job.source[k] === null) delete job.source[k]; });
             Object.keys(job.destination).forEach(k => { if (job.destination[k] === null) delete job.destination[k]; });
-            // Preserve `false` (meaningful for hdfs verify_ssl/kerberos/overwrite); only drop empty strings & nulls.
-            const isEmpty = (v) => v === '' || v == null;
             if (job.source.connection) {
-                Object.keys(job.source.connection).forEach(k => { if (isEmpty(job.source.connection[k])) delete job.source.connection[k]; });
+                Object.keys(job.source.connection).forEach(k => { if (!job.source.connection[k]) delete job.source.connection[k]; });
                 if (Object.keys(job.source.connection).length === 0) delete job.source.connection;
             }
             if (job.destination.connection) {
-                Object.keys(job.destination.connection).forEach(k => { if (isEmpty(job.destination.connection[k])) delete job.destination.connection[k]; });
+                Object.keys(job.destination.connection).forEach(k => { if (!job.destination.connection[k]) delete job.destination.connection[k]; });
                 if (Object.keys(job.destination.connection).length === 0) delete job.destination.connection;
             }
             if (!job.backup.location) delete job.backup.location;
@@ -1170,62 +1122,43 @@ hadoopcli
             yaml += `  - job_id: ${job.job_id}\n`;
             yaml += `    enabled: ${job.enabled}\n`;
             yaml += `    schedule: "${job.schedule}"\n`;
+            if (job.path_timezone && job.path_timezone !== 'UTC') yaml += `    path_timezone: "${job.path_timezone}"\n`;
             yaml += `\n`;
             yaml += `    source:\n`;
             yaml += `      type: ${job.source.type}\n`;
-            yaml += `      path: ${job.source.path}\n`;
+            yaml += `      path: ${JSON.stringify(job.source.path)}\n`;
             if (job.source.file_pattern) yaml += `      file_pattern: "${job.source.file_pattern}"\n`;
+            if (job.source.bucket) yaml += `      bucket: ${job.source.bucket}\n`;
+            if (job.source.recursive) yaml += `      recursive: true\n`;
             if (job.source.config_ref) yaml += `      config_ref: ${job.source.config_ref}\n`;
+            if (job.source.post_transfer_action !== 'none') yaml += `      post_transfer_action: ${job.source.post_transfer_action}\n`;
+            if (job.source.move_to) yaml += `      move_to: ${JSON.stringify(job.source.move_to)}\n`;
+            if (job.source.time_filter) {
+                const tf = job.source.time_filter;
+                yaml += `      time_filter:\n`;
+                yaml += `        enabled: ${tf.enabled}\n`;
+                yaml += `        mode: ${tf.mode}\n`;
+                if (tf.value !== null) yaml += `        value: ${tf.value}\n`;
+                if (tf.unit) yaml += `        unit: ${tf.unit}\n`;
+                if (tf.start) yaml += `        start: "${tf.start}"\n`;
+                if (tf.end) yaml += `        end: "${tf.end}"\n`;
+                yaml += `        timezone: "${tf.timezone}"\n`;
+                yaml += `        timestamp: ${tf.timestamp}\n`;
+            }
             if (job.source.connection) {
                 yaml += `      connection:\n`;
-                if (job.source.connection.host) yaml += `        host: ${job.source.connection.host}\n`;
-                if (job.source.connection.port) yaml += `        port: ${job.source.connection.port}\n`;
-                if (job.source.connection.username) yaml += `        username: ${job.source.connection.username}\n`;
-                if (job.source.connection.password) yaml += `        password: "${job.source.connection.password}"\n`;
-                if (job.source.connection.transport)  yaml += `        transport: ${job.source.connection.transport}\n`;
-                if (job.source.connection.principal)  yaml += `        principal: "${job.source.connection.principal}"\n`;
-                if (job.source.connection.keytab)     yaml += `        keytab: "${job.source.connection.keytab}"\n`;
-                if (job.source.connection.krb5ccname) yaml += `        krb5ccname: "${job.source.connection.krb5ccname}"\n`;
-                if (job.source.connection.hadoop_cli) yaml += `        hadoop_cli: "${job.source.connection.hadoop_cli}"\n`;
-                if (job.source.connection.namenode) yaml += `        namenode: "${job.source.connection.namenode}"\n`;
-                if (typeof job.source.connection.kerberos === 'boolean') yaml += `        kerberos: ${job.source.connection.kerberos}\n`;
-                if (typeof job.source.connection.verify_ssl === 'boolean') yaml += `        verify_ssl: ${job.source.connection.verify_ssl}\n`;
-                if (job.source.connection.user) yaml += `        user: ${job.source.connection.user}\n`;
-                if (job.source.connection.endpoint_url) yaml += `        endpoint_url: "${job.source.connection.endpoint_url}"\n`;
-                if (job.source.connection.region) yaml += `        region: ${job.source.connection.region}\n`;
-                if (job.source.connection.bucket) yaml += `        bucket: ${job.source.connection.bucket}\n`;
-                if (job.source.connection.access_key) yaml += `        access_key: "${job.source.connection.access_key}"\n`;
-                if (job.source.connection.secret_key) yaml += `        secret_key: "${job.source.connection.secret_key}"\n`;
-                if (job.source.connection.addressing_style) yaml += `        addressing_style: ${job.source.connection.addressing_style}\n`;
+                yaml += connectionToYaml(job.source.connection);
             }
             yaml += `\n`;
             yaml += `    destination:\n`;
             yaml += `      type: ${job.destination.type}\n`;
-            yaml += `      path: ${job.destination.path}\n`;
+            yaml += `      path: ${JSON.stringify(job.destination.path)}\n`;
             if (job.destination.bucket) yaml += `      bucket: ${job.destination.bucket}\n`;
             if (job.destination.config_ref) yaml += `      config_ref: ${job.destination.config_ref}\n`;
+            if (job.destination.post_upload_script) yaml += `      post_upload_script: "${job.destination.post_upload_script}"\n`;
             if (job.destination.connection) {
                 yaml += `      connection:\n`;
-                if (job.destination.connection.host) yaml += `        host: ${job.destination.connection.host}\n`;
-                if (job.destination.connection.port) yaml += `        port: ${job.destination.connection.port}\n`;
-                if (job.destination.connection.username) yaml += `        username: ${job.destination.connection.username}\n`;
-                if (job.destination.connection.password) yaml += `        password: "${job.destination.connection.password}"\n`;
-                if (job.destination.connection.transport)  yaml += `        transport: ${job.destination.connection.transport}\n`;
-                if (job.destination.connection.principal)  yaml += `        principal: "${job.destination.connection.principal}"\n`;
-                if (job.destination.connection.keytab)     yaml += `        keytab: "${job.destination.connection.keytab}"\n`;
-                if (job.destination.connection.krb5ccname) yaml += `        krb5ccname: "${job.destination.connection.krb5ccname}"\n`;
-                if (job.destination.connection.hadoop_cli) yaml += `        hadoop_cli: "${job.destination.connection.hadoop_cli}"\n`;
-                if (job.destination.connection.namenode) yaml += `        namenode: "${job.destination.connection.namenode}"\n`;
-                if (typeof job.destination.connection.kerberos === 'boolean') yaml += `        kerberos: ${job.destination.connection.kerberos}\n`;
-                if (typeof job.destination.connection.verify_ssl === 'boolean') yaml += `        verify_ssl: ${job.destination.connection.verify_ssl}\n`;
-                if (typeof job.destination.connection.overwrite === 'boolean') yaml += `        overwrite: ${job.destination.connection.overwrite}\n`;
-                if (job.destination.connection.user) yaml += `        user: ${job.destination.connection.user}\n`;
-                if (job.destination.connection.endpoint_url) yaml += `        endpoint_url: "${job.destination.connection.endpoint_url}"\n`;
-                if (job.destination.connection.region) yaml += `        region: ${job.destination.connection.region}\n`;
-                if (job.destination.connection.bucket) yaml += `        bucket: ${job.destination.connection.bucket}\n`;
-                if (job.destination.connection.access_key) yaml += `        access_key: "${job.destination.connection.access_key}"\n`;
-                if (job.destination.connection.secret_key) yaml += `        secret_key: "${job.destination.connection.secret_key}"\n`;
-                if (job.destination.connection.addressing_style) yaml += `        addressing_style: ${job.destination.connection.addressing_style}\n`;
+                yaml += connectionToYaml(job.destination.connection);
             }
             yaml += `\n`;
             yaml += `    processing:\n`;
@@ -1242,15 +1175,70 @@ hadoopcli
             yaml += `\n`;
             yaml += `    verification:\n`;
             yaml += `      method: ${job.verification.method}\n`;
+            if (job.notifications) {
+                const nt = job.notifications;
+                yaml += `\n`;
+                yaml += `    notifications:\n`;
+                yaml += `      notify_on: ${JSON.stringify(nt.notify_on)}\n`;
+                if (nt.slack) {
+                    yaml += `      slack:\n`;
+                    yaml += `        enabled: ${nt.slack.enabled}\n`;
+                    if (nt.slack.channel) yaml += `        channel: ${JSON.stringify(nt.slack.channel)}\n`;
+                    if (nt.slack.url) yaml += `        url: ${JSON.stringify(nt.slack.url)}\n`;
+                }
+                if (nt.email) {
+                    yaml += `      email:\n`;
+                    yaml += `        enabled: ${nt.email.enabled}\n`;
+                    yaml += `        to: ${JSON.stringify(nt.email.to)}\n`;
+                    if (nt.email.subject) yaml += `        subject: ${JSON.stringify(nt.email.subject)}\n`;
+                    if (nt.email.url) yaml += `        url: ${JSON.stringify(nt.email.url)}\n`;
+                }
+            }
             yaml += `\n`;
         });
         return yaml;
     }
 
+    // "<id>_copy", then "<id>_copy2", ... — first one not already taken
+    function uniqueCopyId(baseId, takenIds) {
+        const base = `${baseId || 'job'}_copy`;
+        if (!takenIds.has(base)) return base;
+        let n = 2;
+        while (takenIds.has(`${base}${n}`)) n++;
+        return `${base}${n}`;
+    }
+
+    function expandCard(cardIndex) {
+        const card = document.querySelectorAll('.job-card')[cardIndex];
+        if (!card) return;
+        card.classList.add('expanded');
+        card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return card;
+    }
+
+    // Duplicate Job: insert a copy right after the original. The copy starts disabled so it
+    // can't run against the same source/destination before it has been edited.
+    function duplicateJob(index) {
+        jobsData = collectJobsFromUI(); // re-rendering would otherwise drop unsaved edits
+        const copy = JSON.parse(JSON.stringify(jobsData[index]));
+        copy.job_id = uniqueCopyId(copy.job_id, new Set(jobsData.map(j => j.job_id)));
+        copy.enabled = false;
+        jobsData.splice(index + 1, 0, copy);
+        renderJobCards();
+        const card = expandCard(index + 1);
+        const idInput = card?.querySelector('[data-field="job_id"]');
+        if (idInput) { idInput.focus(); idInput.select(); }
+        showMessage(`Created "${copy.job_id}" from "${jobsData[index].job_id}" (disabled). Rename it, adjust and Save.`, 'success');
+    }
+
     // Add Job
     document.getElementById('add-job-btn').addEventListener('click', () => {
+        jobsData = collectJobsFromUI(); // keep unsaved edits in the existing cards
+        const taken = new Set(jobsData.map(j => j.job_id));
+        let n = jobsData.length + 1;
+        while (taken.has(`new_job_${n}`)) n++;
         const newJob = {
-            job_id: 'new_job_' + (jobsData.length + 1),
+            job_id: `new_job_${n}`,
             enabled: true,
             schedule: '0 * * * *',
             source: { type: 'local', path: '/tmp/source' },
@@ -1277,6 +1265,38 @@ hadoopcli
 
     saveBtn.addEventListener('click', async () => {
         const jobs = collectJobsFromUI();
+        if (jobs.some(j => !j.job_id)) {
+            showMessage('Every job needs a Job ID.', 'error');
+            return;
+        }
+        const ids = jobs.map(j => j.job_id);
+        const repeatedId = ids.find((id, i) => ids.indexOf(id) !== i);
+        if (repeatedId) {
+            showMessage(`Job ID "${repeatedId}" is used by more than one job. Job IDs must be unique.`, 'error');
+            return;
+        }
+        const noRecipients = jobs.find(j => j.notifications?.email?.enabled && !j.notifications.email.to.length);
+        if (noRecipients) {
+            showMessage(`Job "${noRecipients.job_id}": add at least one Email To recipient, or switch Email off.`, 'error');
+            return;
+        }
+        const noOutcomes = jobs.find(j => (j.notifications?.slack?.enabled || j.notifications?.email?.enabled) && !j.notifications.notify_on.length);
+        if (noOutcomes) {
+            showMessage(`Job "${noOutcomes.job_id}": tick at least one Notify On outcome, or switch the alerts off.`, 'error');
+            return;
+        }
+        const missingMoveTo = jobs.find(j => j.source.post_transfer_action === 'move' && !j.source.move_to);
+        if (missingMoveTo) {
+            showMessage(`Job "${missingMoveTo.job_id}": set a "Move To" folder, or choose another After Transfer option.`, 'error');
+            return;
+        }
+        for (const j of jobs) {
+            const tfError = validateTimeFilter(j.source.time_filter);
+            if (tfError) {
+                showMessage(`Job "${j.job_id}" time filter: ${tfError}.`, 'error');
+                return;
+            }
+        }
         const yamlContent = jobsToYaml(jobs);
         const previousText = saveBtn.textContent;
         saveBtn.textContent = 'Saving...';

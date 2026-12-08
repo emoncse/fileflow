@@ -1,7 +1,8 @@
 import os
 import shutil
+import subprocess
 from fileflow_agent.utils.pattern import match_pattern
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 from fileflow_agent.connectors.base import SourceConnector, DestinationConnector
 from fileflow_agent.logging.logger import get_logger
 
@@ -21,10 +22,15 @@ class LocalSourceConnector(SourceConnector):
             
             full_path = os.path.join(path, file_name)
             if os.path.isfile(full_path):
+                st = os.stat(full_path)
                 files.append({
                     "file_name": file_name,
-                    "file_size": os.path.getsize(full_path),
-                    "path": full_path
+                    "file_size": st.st_size,
+                    "path": full_path,
+                    # Birth time where the OS exposes it (macOS/BSD, Windows on Python 3.12+);
+                    # Linux doesn't via os.stat. st_ctime is deliberately not used.
+                    "created": getattr(st, "st_birthtime", None),
+                    "modified": st.st_mtime,
                 })
         return files
 
@@ -44,6 +50,15 @@ class LocalSourceConnector(SourceConnector):
             "mtime": stat.st_mtime
         }
 
+    def delete_file(self, remote_path: str) -> None:
+        os.remove(remote_path)
+
+    def move_file(self, remote_path: str, target_dir: str) -> str:
+        os.makedirs(target_dir, exist_ok=True)
+        new_path = os.path.join(target_dir, os.path.basename(remote_path))
+        shutil.move(remote_path, new_path)
+        return new_path
+
 class LocalDestinationConnector(DestinationConnector):
     def upload_file(self, local_path: str, remote_path: str) -> None:
         logger.debug(f"Copying file {local_path} to {remote_path}")
@@ -53,6 +68,13 @@ class LocalDestinationConnector(DestinationConnector):
     def create_directories(self, path: str) -> None:
         if path:
             os.makedirs(path, exist_ok=True)
+
+    def run_script(self, script_path: str, file_path: str, timeout: int) -> Tuple[int, str, str]:
+        try:
+            result = subprocess.run(['bash', script_path, file_path], capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise TimeoutError(f"Script '{script_path}' timed out after {timeout} seconds")
+        return result.returncode, result.stdout, result.stderr
 
     def verify_file(self, remote_path: str, expected_size: int, expected_checksum: Optional[str] = None) -> bool:
         if not os.path.exists(remote_path):

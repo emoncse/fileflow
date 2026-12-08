@@ -1,7 +1,7 @@
 [project]
 name = "fileflow_agent"
-version = "0.5.2"
-description = "Scheduled file transfer agent for Local, SFTP, S3 (AWS / DO Spaces / R2 / MinIO), and HDFS (hadoopcli or WebHDFS) — with a web dashboard, processing pipeline, and dedup tracking"
+version = "0.1.0"
+description = "A scheduler-driven data transfer platform"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -13,21 +13,11 @@ dependencies = [
     "fastapi",
     "uvicorn",
     "paramiko",
+    "scp",
     "boto3",
-    "hdfs",
-    "requests",
-    "requests-kerberos"
+    "hdfs"
 ]
-
-[project.scripts]
-fileflow = "fileflow_agent.cli:main"
 
 [build-system]
 requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
-
-[tool.setuptools.packages.find]
-where = ["src"]
-
-[tool.setuptools.package-data]
-"fileflow_agent" = ["static/*", "static/**/*"]

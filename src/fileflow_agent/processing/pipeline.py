@@ -121,7 +121,10 @@ class ProcessingPipeline:
         if not script_path:
             raise ValueError("bash_script step requires a non-empty script path")
         if not os.path.isfile(script_path):
-            raise FileNotFoundError(f"Script not found: {script_path}")
+            raise FileNotFoundError(
+                f"Script not found on the FileFlow server: {script_path}. Pipeline scripts run here, before upload; "
+                f"for a script on the destination server use destination.post_upload_script"
+            )
 
         logger.info(f"Executing custom bash script: {script_path} on {file_path}")
 
