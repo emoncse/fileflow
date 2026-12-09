@@ -137,8 +137,10 @@ class TrackingRepository:
         params: list = []
 
         if job_id:
-            conditions.append("job_id LIKE ?")
-            params.append(f"%{job_id}%")
+            # Exact: the dashboard offers real job IDs, and a substring would mix in
+            # jobs that share a prefix (local_to_bigdata vs local_to_bigdata_webhdfs)
+            conditions.append("job_id = ?")
+            params.append(job_id)
         if file_name:
             conditions.append("file_name LIKE ?")
             params.append(f"%{file_name}%")
@@ -183,6 +185,25 @@ class TrackingRepository:
             "pages":     pages,
         }
             
+    def get_job_stats(self) -> List[Dict[str, Any]]:
+        """Per job: total transfers, failures, and the time and status of the latest one."""
+        query = """
+        SELECT
+            t.job_id,
+            COUNT(*) AS total,
+            SUM(CASE WHEN t.transfer_status = 'failed' THEN 1 ELSE 0 END) AS failed,
+            MAX(t.execution_time) AS last_time,
+            (SELECT l.transfer_status FROM transfers l
+              WHERE l.job_id = t.job_id
+              ORDER BY l.execution_time DESC, l.id DESC LIMIT 1) AS last_status
+        FROM transfers t
+        GROUP BY t.job_id
+        """
+        with get_db_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(query)
+            return [dict(r) for r in cursor.fetchall()]
+
     def get_stats(self) -> Dict[str, int]:
         """Get summary stats for the API."""
         query = """

@@ -2,6 +2,7 @@ from fileflow_agent.connectors.base import SourceConnector, DestinationConnector
 from fileflow_agent.connectors.local import LocalSourceConnector, LocalDestinationConnector
 from fileflow_agent.connectors.s3 import S3SourceConnector, S3DestinationConnector
 from fileflow_agent.connectors.sftp import SFTPSourceConnector, SFTPDestinationConnector
+from fileflow_agent.connectors.ftp import FTPSourceConnector, FTPDestinationConnector
 from fileflow_agent.connectors.scp import SCPSourceConnector, SCPDestinationConnector
 from fileflow_agent.connectors.hdfs import HDFSSourceConnector, HDFSDestinationConnector
 from fileflow_agent.config.models import ConnectorType
@@ -16,6 +17,8 @@ class ConnectorFactory:
             return S3SourceConnector(config)
         elif connector_type == ConnectorType.SFTP:
             return SFTPSourceConnector(config)
+        elif connector_type == ConnectorType.FTP:
+            return FTPSourceConnector(config)
         elif connector_type == ConnectorType.SCP:
             return SCPSourceConnector(config)
         elif connector_type == ConnectorType.HDFS:
@@ -31,6 +34,8 @@ class ConnectorFactory:
             return S3DestinationConnector(config)
         elif connector_type == ConnectorType.SFTP:
             return SFTPDestinationConnector(config)
+        elif connector_type == ConnectorType.FTP:
+            return FTPDestinationConnector(config)
         elif connector_type == ConnectorType.SCP:
             return SCPDestinationConnector(config)
         elif connector_type == ConnectorType.HDFS:

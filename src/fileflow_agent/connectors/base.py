@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 
 class SourceConnector(ABC):
     def __init__(self, config: Dict[str, Any]):
@@ -21,6 +21,15 @@ class SourceConnector(ABC):
         """Get file metadata."""
         pass
 
+    def delete_file(self, remote_path: str) -> None:
+        """Delete a source file (post-transfer action)."""
+        raise NotImplementedError(f"{type(self).__name__} does not support deleting source files")
+
+    def move_file(self, remote_path: str, target_dir: str) -> str:
+        """Move a source file into target_dir, creating it if needed (post-transfer action).
+        Returns the file's new path."""
+        raise NotImplementedError(f"{type(self).__name__} does not support moving source files")
+
 class DestinationConnector(ABC):
     def __init__(self, config: Dict[str, Any]):
         self.config = config
@@ -39,3 +48,8 @@ class DestinationConnector(ABC):
     def verify_file(self, remote_path: str, expected_size: int, expected_checksum: Optional[str] = None) -> bool:
         """Verify the file exists and matches size/checksum."""
         pass
+
+    def run_script(self, script_path: str, file_path: str, timeout: int) -> Tuple[int, str, str]:
+        """Run `bash script_path file_path` on the destination host.
+        Returns (exit_code, stdout, stderr); raises TimeoutError past `timeout` seconds."""
+        raise NotImplementedError(f"{type(self).__name__} cannot run scripts on the destination")
