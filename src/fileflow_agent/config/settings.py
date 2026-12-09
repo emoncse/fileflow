@@ -23,7 +23,17 @@ class AppSettings(BaseSettings):
 
     log_level: str = "INFO"
     sqlite_db_path: str = "data/tracking.db"
-    
+
+    # Dashboard sign-in (see services/user_service.py and api/auth.py). The super admin
+    # and optional viewer are seeded on first start; the rest apply on every start.
+    admin_username: str = "admin"
+    admin_password: str | None = None        # None -> the documented default, with a warning
+    admin_reset_password: str = ""           # "true" for one start resets the super admin's password
+    viewer_username: str = "viewer"
+    viewer_password: str | None = None
+    auth_secret_key: str = ""                # blank -> generated into .auth_secret next to the DB
+    auth_token_ttl_hours: int = 8
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
