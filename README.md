@@ -36,6 +36,10 @@ REST API.
 
 ## Features
 
+> **Note:** HDFS is not working in this version. Jobs with an `hdfs` source or
+> destination find no files and upload nothing. Use another connector until HDFS
+> support returns.
+
 **Moving files**
 
 - **Connectors:** local disk, SFTP, FTP and FTPS, SCP, and Amazon S3 or any

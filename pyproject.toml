@@ -1,7 +1,7 @@
 [project]
 name = "fileflow_agent"
-version = "0.1.0"
-description = "A scheduler-driven data transfer platform"
+version = "0.6.0"
+description = "Scheduled file transfer agent for local disk, SFTP, FTP/FTPS, SCP and S3, with a web dashboard, user management, processing steps and duplicate tracking"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -21,3 +21,9 @@ dependencies = [
 [build-system]
 requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"fileflow_agent" = ["static/*", "static/**/*"]
